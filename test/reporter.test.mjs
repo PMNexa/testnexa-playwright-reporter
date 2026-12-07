@@ -5,7 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import TestNexaReporter, { attachmentsOf, automationId, chunk, statusOf, titleOf, toEntry } from "../src/index.js";
+import TestNexaReporter, {
+  attachmentsOf,
+  automationId,
+  chunk,
+  reasonOf,
+  runIdOf,
+  statusOf,
+  titleOf,
+  toEntry,
+} from "../src/index.js";
 
 const TOKEN = "tnxp_secret-token-value";
 
@@ -110,6 +119,25 @@ describe("mapping a Playwright test", () => {
   });
 });
 
+describe("run id and error reasons", () => {
+  it("takes the run id from the option, TESTNEXA_RUN_ID, then the CI", () => {
+    assert.equal(runIdOf("mine", { GITHUB_RUN_ID: "1" }), "mine");
+    assert.equal(runIdOf(undefined, { TESTNEXA_RUN_ID: "t-1", GITHUB_RUN_ID: "1" }), "t-1");
+    assert.equal(runIdOf(undefined, { GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2" }), "github-77-2");
+    assert.equal(runIdOf(undefined, { CI_PIPELINE_ID: "9" }), "gitlab-9");
+    assert.equal(runIdOf(undefined, { BUILD_TAG: "jenkins-x-5" }), "jenkins-jenkins-x-5");
+    assert.equal(runIdOf(undefined, {}), "");
+  });
+
+  it("prefers field errors over the generic message", () => {
+    assert.equal(
+      reasonOf({ message: "Request failed validation.", field_errors: { test_cycle: ["This test cycle is completed."] } }),
+      "test_cycle: This test cycle is completed.",
+    );
+    assert.equal(reasonOf({ message: "Unknown or revoked project API token." }), "Unknown or revoked project API token.");
+  });
+});
+
 describe("the reporter", () => {
   let calls;
   let lines;
@@ -162,7 +190,7 @@ describe("the reporter", () => {
         },
       };
     });
-    const out = await run(reporter({ cycleName: "CI 7", build: "abc", environment: "staging" }), [
+    const out = await run(reporter({ cycleName: "CI 7", build: "abc", environment: "staging", runId: "gh-7-1" }), [
       fakeTest({ tags: ["@TC-1"] }),
       fakeTest({ file: "x.spec.ts", describe: [], title: "lost" }),
     ]);
@@ -175,6 +203,7 @@ describe("the reporter", () => {
     assert.equal(calls[1].init.headers["Content-Type"], "application/json");
     const body = JSON.parse(calls[1].init.body);
     assert.equal(body.format, "testnexa-playwright/1");
+    assert.equal(body.run, "gh-7-1");
     assert.equal(body.tests.length, 2);
     assert.equal(body.tests[0].id, "TC-1");
     const printed = lines.join("\n");
@@ -235,6 +264,15 @@ describe("the reporter", () => {
     assert.match(printed, /401 \(check the project API token\)/);
     assert.match(printed, /result is unchanged/);
     assert.doesNotMatch(printed, /secret-token-value/);
+  });
+
+  it("a completed cycle: the warning says why", async () => {
+    mockFetch(() => ({
+      status: 400,
+      body: { code: "validation_error", message: "Request failed validation.", field_errors: { test_cycle: ["This test cycle is completed."] } },
+    }));
+    assert.equal(await run(reporter({ cycle: "c1" }), [fakeTest()]), undefined);
+    assert.match(lines.join("\n"), /TestNexa answered 400: test_cycle: This test cycle is completed\. Results were not sent/);
   });
 
   it("an unreachable server: warns; failOnError fails the run", async () => {

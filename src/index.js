@@ -126,6 +126,32 @@ export function attachmentsOf(test, mode) {
     .filter((row) => row.path || row.body);
 }
 
+/** The id of this CI run, shared by all its shards, so TestNexa combines
+ * their results (a failure in one shard is never hidden by a pass in
+ * another). From `runId`, else TESTNEXA_RUN_ID, else the CI's run id. */
+export function runIdOf(option, env = process.env) {
+  if (option) return String(option);
+  if (env.TESTNEXA_RUN_ID) return env.TESTNEXA_RUN_ID;
+  if (env.GITHUB_RUN_ID) return `github-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT ?? "1"}`;
+  if (env.CI_PIPELINE_ID) return `gitlab-${env.CI_PIPELINE_ID}`;
+  if (env.CIRCLE_WORKFLOW_ID) return `circleci-${env.CIRCLE_WORKFLOW_ID}`;
+  if (env.BUILDKITE_BUILD_ID) return `buildkite-${env.BUILDKITE_BUILD_ID}`;
+  if (env.BUILD_BUILDID && env.TF_BUILD) return `azure-${env.BUILD_BUILDID}`;
+  if (env.BUILD_TAG) return `jenkins-${env.BUILD_TAG}`;
+  return "";
+}
+
+/** A readable reason from a TestNexa error body: its field errors, else its message. */
+export function reasonOf(body) {
+  const fields = body?.field_errors ?? body?.errors;
+  if (fields && typeof fields === "object" && Object.keys(fields).length) {
+    return Object.entries(fields)
+      .map(([name, value]) => `${name}: ${Array.isArray(value) ? value.join(" ") : value}`)
+      .join("; ");
+  }
+  return String(body?.message ?? body?.detail ?? JSON.stringify(body)).slice(0, 300);
+}
+
 class TestNexaError extends Error {}
 
 export default class TestNexaReporter {
@@ -137,6 +163,7 @@ export default class TestNexaReporter {
       timeout: 30_000,
       ...options,
     };
+    this.options.runId = runIdOf(this.options.runId);
     this.tests = [];
     this.log = options.logger ?? ((line) => console.log(line));
   }
@@ -185,7 +212,7 @@ export default class TestNexaReporter {
       body = { detail: text.slice(0, 300) };
     }
     if (!response.ok) {
-      const detail = body?.message ?? body?.detail ?? JSON.stringify(body?.errors ?? body).slice(0, 300);
+      const detail = reasonOf(body);
       const hint = response.status === 401 ? " (check the project API token)" : "";
       throw new TestNexaError(`TestNexa answered ${response.status}${hint}: ${detail}`);
     }
@@ -243,7 +270,7 @@ export default class TestNexaReporter {
       const result = await this.request(`cycles/${cycle}/results`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ format: FORMAT, tests: part }),
+        body: JSON.stringify({ format: FORMAT, run: this.options.runId, tests: part }),
       });
       totals.created += result.created?.length ?? 0;
       totals.updated += result.updated?.length ?? 0;

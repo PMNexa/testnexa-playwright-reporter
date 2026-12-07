@@ -16,8 +16,8 @@ built from this repository:
 
 ```sh
 git clone https://github.com/PMNexa/TestNexa.git
-npm pack ./TestNexa/packages/playwright-reporter       # -> testnexa-playwright-reporter-0.1.0.tgz
-npm i -D ./testnexa-playwright-reporter-0.1.0.tgz
+npm pack ./TestNexa/packages/playwright-reporter       # -> testnexa-playwright-reporter-0.2.0.tgz
+npm i -D ./testnexa-playwright-reporter-0.2.0.tgz
 ```
 
 Inside a checkout of this repository you can also use a path:
@@ -58,6 +58,7 @@ export default defineConfig({
 | `build` | `""` | Build of the test object, for a found or created cycle. |
 | `environment` | `""` | Test environment of a created cycle. |
 | `attachments` | `'on-failure'` | Upload attachments of failed tests (`'on-failure'`), of every test (`true`), or none (`false`). 50 MB per file at most. |
+| `runId` | CI's run id | Id of this CI run, the same in every shard. Default: `TESTNEXA_RUN_ID`, else GitHub Actions (`GITHUB_RUN_ID` + attempt), GitLab, CircleCI, Buildkite, Azure Pipelines or Jenkins. |
 | `failOnError` | `false` | Fail the Playwright run when the results can't be sent. |
 | `chunkSize` | `500` | Tests per request. Large runs are sent in several requests. |
 | `timeout` | `30000` | Request timeout in ms. |
@@ -135,6 +136,16 @@ cycle if you either pass the same `cycle` id to every shard, or set `cycleName`
 and `build`. Then the first shard creates the cycle and the others find it. A
 completed cycle is never reused: a new one is created.
 
+One test can run in several shards, for example its `chromium` copy in shard 1
+and its `firefox` copy in shard 2. Each shard sends the run id (`runId`).
+TestNexa combines results of the same run on one test execution, and the worst
+status wins: a pass sent by a later shard never hides a failure sent by an
+earlier one. A new run, such as a re-run after a fix, starts over and can turn
+Failed into Passed. On GitHub Actions, GitLab, CircleCI, Buildkite, Azure
+Pipelines and Jenkins the run id is found automatically. Elsewhere, set
+`TESTNEXA_RUN_ID` to the same value in every shard. Without a run id, the result
+sent last counts.
+
 ## GitHub Actions
 
 ```yaml
@@ -167,7 +178,7 @@ All requests send `Authorization: Bearer <project API token>`.
 
 - `POST /api/v1/cycles/find-or-create`. Body `{project, name, build, test_environment}`.
 - `POST /api/v1/cycles/<id>/results`. `Content-Type: application/json`, body
-  `{"format": "testnexa-playwright/1", "tests": [{ref, id, classname, name, status, duration, message, stack, retries, flaky, steps: [{title, status, error}]}]}`.
+  `{"format": "testnexa-playwright/1", "run": "<run id>", "tests": [{ref, id, classname, name, status, duration, message, stack, retries, flaky, steps: [{title, status, error}]}]}`.
   The response lists `created`, `updated`, `refused`, `unmatched` and
   `executions` (`ref` → test execution). It is the same endpoint as the JUnit
   XML import.

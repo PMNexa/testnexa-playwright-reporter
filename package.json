@@ -1,6 +1,6 @@
 {
   "name": "@testnexa/playwright-reporter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Playwright reporter that sends test results to TestNexa as test executions in a test cycle.",
   "license": "UNLICENSED",
   "type": "module",

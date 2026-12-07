@@ -17,6 +17,9 @@ export interface TestNexaReporterOptions {
   environment?: string;
   /** Upload screenshots, traces and videos: all (`true`), none (`false`), or of failed tests (default). */
   attachments?: boolean | "on-failure";
+  /** Id of this CI run, the same in every shard: TestNexa combines their results (worst status wins).
+   * Default: TESTNEXA_RUN_ID, else the CI's run id (GitHub Actions, GitLab, CircleCI, Buildkite, Azure, Jenkins). */
+  runId?: string;
   /** Fail the Playwright run when results can't be sent (default false: warn only). */
   failOnError?: boolean;
   /** Tests per request (default 500). */
@@ -46,6 +49,8 @@ export function automationId(test: TestCase): string;
 export function titleOf(test: TestCase): { classname: string; name: string };
 export function statusOf(test: TestCase): TestNexaEntry["status"];
 export function toEntry(test: TestCase, ref: number | string): TestNexaEntry;
+export function runIdOf(option?: string, env?: Record<string, string | undefined>): string;
+export function reasonOf(body: unknown): string;
 export function chunk(entries: TestNexaEntry[], size: number): TestNexaEntry[][];
 export function attachmentsOf(
   test: TestCase,
