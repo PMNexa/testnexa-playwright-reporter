@@ -1,0 +1,181 @@
+# @testnexa/playwright-reporter
+
+A [Playwright](https://playwright.dev) reporter that sends a test run's results
+to **TestNexa**: one test execution per mapped test, in a test cycle, with its
+status, duration, error, retries, step results and failure attachments
+(screenshots, traces, videos). Every result is a test log entry and is audited,
+like any other result in TestNexa.
+
+Plain ESM JavaScript with TypeScript types. No runtime dependencies: it uses
+Node 18+ `fetch`. Needs `@playwright/test` 1.42 or newer.
+
+## Install
+
+The package is not on the public npm registry yet. Install it from a tarball
+built from this repository:
+
+```sh
+git clone https://github.com/PMNexa/TestNexa.git
+npm pack ./TestNexa/packages/playwright-reporter       # -> testnexa-playwright-reporter-0.1.0.tgz
+npm i -D ./testnexa-playwright-reporter-0.1.0.tgz
+```
+
+Inside a checkout of this repository you can also use a path:
+`npm i -D ../packages/playwright-reporter` (that is how `e2e/` uses it). After
+it is published: `npm i -D @testnexa/playwright-reporter`.
+
+## Configure
+
+You need a **project API token** (`tnxp_...`). A Test Manager makes it in
+TestNexa under the project's API tokens (`projects/<id>/api-tokens`). It is
+shown once. Keep it in a CI secret.
+
+```js
+// playwright.config.ts
+export default defineConfig({
+  reporter: [
+    ['list'],
+    ['@testnexa/playwright-reporter', {
+      url: process.env.TESTNEXA_URL,          // e.g. https://testnexa.example
+      token: process.env.TESTNEXA_TOKEN,      // project API token
+      project: 'DEMO',                        // project key or id
+      cycle: process.env.TESTNEXA_CYCLE,      // an existing test cycle id, OR omit it and set cycleName
+      cycleName: `CI ${process.env.GITHUB_RUN_ID}`,
+      build: process.env.GITHUB_SHA,          // build / version of the test object
+      environment: 'staging',
+    }],
+  ],
+});
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `url` | - | TestNexa base URL. |
+| `token` | - | Project API token. Never printed. |
+| `project` | - | Project key or id. Checked against the token when a cycle is found or created. |
+| `cycle` | - | Id of an existing test cycle. |
+| `cycleName` | - | Used when `cycle` is not set: the open test cycle with this name and `build` is used, or created. |
+| `build` | `""` | Build of the test object, for a found or created cycle. |
+| `environment` | `""` | Test environment of a created cycle. |
+| `attachments` | `'on-failure'` | Upload attachments of failed tests (`'on-failure'`), of every test (`true`), or none (`false`). 50 MB per file at most. |
+| `failOnError` | `false` | Fail the Playwright run when the results can't be sent. |
+| `chunkSize` | `500` | Tests per request. Large runs are sent in several requests. |
+| `timeout` | `30000` | Request timeout in ms. |
+
+## Mapping a test to a test case
+
+Each Playwright test maps to a TestNexa test case by its automation ID. The
+first source that matches wins:
+
+1. **Annotation**, `type: 'testnexa'`. Its description is the test case's
+   *Automation ID* (`automation_ref`) or its key:
+   ```js
+   test('logs in', { annotation: { type: 'testnexa', description: 'TC-123' } }, async ({ page }) => { ... });
+   ```
+2. **Tag** shaped like a test case key, for example `@TC-123`. Or any automation ID
+   after `@testnexa:`, for example `@testnexa:checkout.pay`:
+   ```js
+   test('adds an item', { tag: ['@smoke', '@TC-123'] }, async ({ page }) => { ... });
+   ```
+3. **Title path.** The test case's *Automation ID* equals `<file>.<describe › … › title>`,
+   for example `cart.spec.ts.Cart › adds an item`, or just `<describe › … › title>`.
+   That is the `classname.name` Playwright's JUnit reporter writes, so the same
+   Automation ID works for a JUnit XML import too.
+
+A test that maps to nothing is listed at the end of the run, and nothing is
+recorded for it:
+
+```
+[testnexa] Sent 42 results to test cycle 01a2…: 3 executions created, 38 updated (39 passed, 2 failed, 1 skipped).
+[testnexa] 1 tests matched no test case (nothing recorded for them):
+[testnexa]   - cart.spec.ts › Cart › removes an item
+```
+
+## What is recorded
+
+| Playwright | TestNexa |
+|---|---|
+| passed | Passed |
+| failed, timedOut, interrupted | Failed |
+| skipped | Skipped |
+| flaky (failed, then passed on a retry) | Passed. Notes: "Flaky: passed on retry (n retries)." |
+
+- **Duration**: the time of all tries, in seconds.
+- **Error**: the message and stack of the failed try go in the actual result.
+- **Retries**: in the execution's notes.
+- **Steps**: top-level `test.step`s become step results by position: the first
+  `test.step` is step 1 of the test case, and so on. Steps with no matching
+  test step are ignored.
+- **Attachments**: screenshots, traces, videos and other attachments go on the
+  test execution (see the `attachments` option). They are listed on its run
+  screen.
+- A test that runs in several Playwright projects (browsers) is one test
+  execution. It is Failed if it failed in any of them.
+- The project's "approved test cases only" rule applies. A refused test case is
+  printed.
+
+Each post is a new attempt in the test log, pinned to the test case's latest
+version. Every execution written gets audit log rows.
+
+## When TestNexa can't be reached
+
+A bad token, a wrong URL or TestNexa being down never changes the Playwright
+run's result. The reporter prints a warning instead:
+
+```
+[testnexa] TestNexa answered 401 (check the project API token): Unknown or revoked project API token. Results were not sent; the test run's result is unchanged.
+```
+
+Set `failOnError: true` to fail the run instead. The token is never printed.
+
+## Sharded runs
+
+Every shard (`--shard=1/4` …) sends its own results. They all land in one test
+cycle if you either pass the same `cycle` id to every shard, or set `cycleName`
+and `build`. Then the first shard creates the cycle and the others find it. A
+completed cycle is never reused: a new one is created.
+
+## GitHub Actions
+
+```yaml
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps
+      - run: npx playwright test --shard=${{ matrix.shard }}/3
+        env:
+          TESTNEXA_URL: https://testnexa.example
+          TESTNEXA_TOKEN: ${{ secrets.TESTNEXA_TOKEN }}
+```
+
+With `cycleName: \`CI ${process.env.GITHUB_RUN_ID}\`` and
+`build: process.env.GITHUB_SHA` in the config, the three shards write into one
+test cycle per workflow run.
+
+## API (what the reporter calls)
+
+All requests send `Authorization: Bearer <project API token>`.
+
+- `POST /api/v1/cycles/find-or-create`. Body `{project, name, build, test_environment}`.
+- `POST /api/v1/cycles/<id>/results`. `Content-Type: application/json`, body
+  `{"format": "testnexa-playwright/1", "tests": [{ref, id, classname, name, status, duration, message, stack, retries, flaky, steps: [{title, status, error}]}]}`.
+  The response lists `created`, `updated`, `refused`, `unmatched` and
+  `executions` (`ref` → test execution). It is the same endpoint as the JUnit
+  XML import.
+- `POST /api/v1/cycles/<id>/results/attachments`. Multipart `test_execution`, `file`, `name`.
+
+## Development
+
+```sh
+cd packages/playwright-reporter && npm test     # unit tests, mocked fetch
+scripts/ci/reporter-e2e.sh                      # sample project vs a bare backend (from the repo root)
+```

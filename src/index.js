@@ -1,0 +1,303 @@
+// @testnexa/playwright-reporter - sends a Playwright run's results to
+// TestNexa (TCO-17): one batched JSON post (chunked for large runs) to
+// `POST /api/v1/cycles/<id>/results` in `onEnd`, then failure attachments.
+// No runtime dependencies: Node 18+ `fetch`, `FormData`, `Blob`.
+import { readFile, stat } from "node:fs/promises";
+import { basename } from "node:path";
+
+export const FORMAT = "testnexa-playwright/1";
+const PREFIX = "[testnexa]";
+const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+// A tag that is a test case key (`@TC-123`), or any automation id after `@testnexa:`.
+const KEY_TAG = /^@([A-Za-z][A-Za-z0-9_]*-\d+)$/;
+const ID_TAG = /^@testnexa:(.+)$/i;
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-9;]*m/g;
+
+const clean = (text) => (text == null ? "" : String(text).replace(ANSI, ""));
+
+/** The automation id of a test: a `testnexa` annotation, else a `@TC-123`
+ * (or `@testnexa:<id>`) tag, else "" (the title path maps it). */
+export function automationId(test) {
+  const annotation = (test.annotations ?? []).find(
+    (row) => String(row?.type ?? "").toLowerCase() === "testnexa" && row.description,
+  );
+  if (annotation) return String(annotation.description).trim();
+  const tags = [...(test.tags ?? []), ...(String(test.title ?? "").match(/@\S+/g) ?? [])];
+  for (const tag of tags) {
+    const id = ID_TAG.exec(tag) ?? KEY_TAG.exec(tag);
+    if (id) return id[1].trim();
+  }
+  return "";
+}
+
+/** `classname` + `name` as Playwright's JUnit reporter names a test (file,
+ * then describe blocks and title joined with " › ") - what TCO-9's JUnit
+ * import matches on `automation_ref`. */
+export function titleOf(test) {
+  const path = typeof test.titlePath === "function" ? test.titlePath() : [test.title];
+  // [root, project, file, ...describes, title]
+  if (path.length >= 4) return { classname: path[2], name: path.slice(3).join(" › ") };
+  return { classname: "", name: path[path.length - 1] ?? "" };
+}
+
+/** The status TestNexa records: passed / failed / timedOut / interrupted /
+ * skipped (the server maps the last three to Fail). Flaky counts as passed;
+ * an expected failure (`test.fail()`) that failed is a pass. */
+export function statusOf(test) {
+  const results = test.results ?? [];
+  const last = results[results.length - 1];
+  const outcome = typeof test.outcome === "function" ? test.outcome() : undefined;
+  if (outcome === "skipped" || !last) return "skipped";
+  if (outcome === "flaky" || outcome === "expected") return "passed";
+  if (outcome === "unexpected") return last.status === "passed" ? "failed" : last.status;
+  return last.status === "skipped" ? "skipped" : last.status;
+}
+
+function stepsOf(result) {
+  return (result?.steps ?? [])
+    .filter((step) => step.category === "test.step")
+    .map((step) => ({
+      title: clean(step.title),
+      status: step.error ? "failed" : "passed",
+      ...(step.error ? { error: clean(step.error.message ?? step.error.value ?? "") } : {}),
+    }));
+}
+
+/** One test's entry in the JSON payload (`ref` = its index, to find its
+ * test execution for attachments). */
+export function toEntry(test, ref) {
+  const results = test.results ?? [];
+  const status = statusOf(test);
+  const decider =
+    status === "passed"
+      ? [...results].reverse().find((row) => row.status === "passed")
+      : [...results].reverse().find((row) => row.status !== "passed") ?? results[results.length - 1];
+  const entry = {
+    ref: String(ref),
+    id: automationId(test),
+    ...titleOf(test),
+    status,
+    duration: results.reduce((sum, row) => sum + (row.duration ?? 0), 0) / 1000,
+    retries: Math.max(0, results.length - 1),
+    flaky: status === "passed" && results.some((row) => row.status !== "passed" && row.status !== "skipped"),
+    steps: stepsOf(decider),
+  };
+  if (status !== "passed" && status !== "skipped" && decider) {
+    const error = decider.error ?? decider.errors?.[0];
+    entry.message = clean(error?.message ?? error?.value ?? "");
+    entry.stack = clean(error?.stack ?? "");
+  }
+  return entry;
+}
+
+/** Splits entries into chunks of about `size`, keeping every entry of one
+ * test (same id or title - several browser projects) in one chunk so the
+ * server combines them. */
+export function chunk(entries, size) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const key = entry.id ? `id:${entry.id}` : `t:${entry.classname}.${entry.name}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(entry);
+  }
+  const chunks = [];
+  let current = [];
+  for (const group of groups.values()) {
+    if (current.length && current.length + group.length > size) {
+      chunks.push(current);
+      current = [];
+    }
+    current.push(...group);
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
+}
+
+/** Which of a test's attachments to upload under the `attachments` option. */
+export function attachmentsOf(test, mode) {
+  if (mode === false || mode === "off") return [];
+  const status = statusOf(test);
+  const failed = status !== "passed" && status !== "skipped";
+  if (mode !== true && !failed) return [];
+  return (test.results ?? [])
+    .filter((result) => mode === true || result.status !== "passed")
+    .flatMap((result) => result.attachments ?? [])
+    .filter((row) => row.path || row.body);
+}
+
+class TestNexaError extends Error {}
+
+export default class TestNexaReporter {
+  constructor(options = {}) {
+    this.options = {
+      attachments: "on-failure",
+      failOnError: false,
+      chunkSize: 500,
+      timeout: 30_000,
+      ...options,
+    };
+    this.tests = [];
+    this.log = options.logger ?? ((line) => console.log(line));
+  }
+
+  printsToStdio() {
+    return false;
+  }
+
+  onBegin(_config, suite) {
+    this.suite = suite;
+  }
+
+  onTestEnd(test) {
+    if (!this.tests.includes(test)) this.tests.push(test);
+  }
+
+  /** The token never appears in what is printed. */
+  redact(text) {
+    const token = this.options.token;
+    let out = String(text ?? "");
+    if (token) out = out.split(String(token)).join("***");
+    return out;
+  }
+
+  warn(message) {
+    this.log(`${PREFIX} ${this.redact(message)}`);
+  }
+
+  async request(path, init) {
+    const base = String(this.options.url).replace(/\/+$/, "");
+    let response;
+    try {
+      response = await fetch(`${base}/api/v1/${path}`, {
+        ...init,
+        headers: { Authorization: `Bearer ${this.options.token}`, ...(init.headers ?? {}) },
+        signal: AbortSignal.timeout(this.options.timeout),
+      });
+    } catch (error) {
+      throw new TestNexaError(`TestNexa unreachable at ${base}: ${error?.cause?.message ?? error?.message ?? error}`);
+    }
+    const text = await response.text();
+    let body;
+    try {
+      body = text ? JSON.parse(text) : {};
+    } catch {
+      body = { detail: text.slice(0, 300) };
+    }
+    if (!response.ok) {
+      const detail = body?.message ?? body?.detail ?? JSON.stringify(body?.errors ?? body).slice(0, 300);
+      const hint = response.status === 401 ? " (check the project API token)" : "";
+      throw new TestNexaError(`TestNexa answered ${response.status}${hint}: ${detail}`);
+    }
+    return body;
+  }
+
+  async cycleId() {
+    const { cycle, cycleName, project, build, environment } = this.options;
+    if (cycle) return String(cycle);
+    if (!cycleName) throw new TestNexaError("Set `cycle` (a test cycle id) or `cycleName` (find or create one).");
+    const found = await this.request("cycles/find-or-create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project: project ?? "",
+        name: cycleName,
+        build: build ?? "",
+        test_environment: environment ?? "",
+      }),
+    });
+    this.log(`${PREFIX} ${found.created ? "Created" : "Using"} test cycle "${found.name}" (${found.id}).`);
+    return found.id;
+  }
+
+  async upload(cycle, executionId, attachment) {
+    let data = attachment.body;
+    if (!data && attachment.path) {
+      const info = await stat(attachment.path).catch(() => null);
+      if (!info) return false;
+      if (info.size > MAX_ATTACHMENT_BYTES) {
+        this.warn(`Skipped attachment ${basename(attachment.path)}: larger than 50 MB.`);
+        return false;
+      }
+      data = await readFile(attachment.path);
+    }
+    if (!data) return false;
+    const fileName = attachment.path ? basename(attachment.path) : attachment.name;
+    const form = new FormData();
+    form.append("test_execution", executionId);
+    form.append("name", attachment.name && attachment.name !== fileName ? `${attachment.name} - ${fileName}` : fileName);
+    form.append("file", new Blob([data], { type: attachment.contentType || "application/octet-stream" }), fileName);
+    await this.request(`cycles/${cycle}/results/attachments`, { method: "POST", body: form });
+    return true;
+  }
+
+  async send() {
+    const { url, token } = this.options;
+    if (!url || !token) throw new TestNexaError("Set `url` and `token` (TESTNEXA_URL, TESTNEXA_TOKEN) to report.");
+    const tests = this.suite?.allTests?.() ?? this.tests;
+    const entries = tests.map((test, index) => toEntry(test, index));
+    const cycle = await this.cycleId();
+    const totals = { created: 0, updated: 0, unmatched: [], refused: [], counts: {} };
+    const landed = new Map();
+    for (const part of chunk(entries, this.options.chunkSize)) {
+      const result = await this.request(`cycles/${cycle}/results`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format: FORMAT, tests: part }),
+      });
+      totals.created += result.created?.length ?? 0;
+      totals.updated += result.updated?.length ?? 0;
+      totals.unmatched.push(...(result.unmatched ?? []));
+      totals.refused.push(...(result.refused ?? []));
+      for (const [status, count] of Object.entries(result.counts ?? {})) {
+        totals.counts[status] = (totals.counts[status] ?? 0) + count;
+      }
+      for (const row of result.executions ?? []) landed.set(String(row.ref), row.test_execution);
+    }
+    let attached = 0;
+    for (const [index, test] of tests.entries()) {
+      const executionId = landed.get(String(index));
+      if (!executionId) continue;
+      for (const attachment of attachmentsOf(test, this.options.attachments)) {
+        try {
+          if (await this.upload(cycle, executionId, attachment)) attached += 1;
+        } catch (error) {
+          this.warn(`Attachment ${attachment.name} not uploaded: ${error.message}`);
+        }
+      }
+    }
+    const counts = Object.entries(totals.counts)
+      .filter(([, count]) => count)
+      .map(([status, count]) => `${count} ${status}`)
+      .join(", ");
+    this.log(
+      `${PREFIX} Sent ${entries.length} results to test cycle ${cycle}: ${totals.created} executions created, ` +
+        `${totals.updated} updated${counts ? ` (${counts})` : ""}${attached ? `, ${attached} attachments` : ""}.`,
+    );
+    for (const row of totals.refused) this.log(`${PREFIX} Refused ${row.key}: ${row.reason}`);
+    if (totals.unmatched.length) {
+      this.log(`${PREFIX} ${totals.unmatched.length} tests matched no test case (nothing recorded for them):`);
+      for (const row of totals.unmatched) {
+        const title = [row.classname, row.name].filter(Boolean).join(" › ");
+        this.log(`${PREFIX}   - ${title}${row.id ? ` [id ${row.id}]` : ""}`);
+      }
+    }
+    return totals;
+  }
+
+  async onEnd() {
+    try {
+      this.summary = await this.send();
+    } catch (error) {
+      const known = error instanceof TestNexaError;
+      this.warn(
+        `${known ? "" : "Unexpected error: "}${String(error?.message ?? error).replace(/\.+$/, "")}. ` +
+          (this.options.failOnError
+            ? "Failing the run (failOnError)."
+            : "Results were not sent; the test run's result is unchanged."),
+      );
+      if (this.options.failOnError) return { status: "failed" };
+    }
+    return undefined;
+  }
+}

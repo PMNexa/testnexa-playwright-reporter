@@ -1,0 +1,61 @@
+import type { FullConfig, FullResult, Reporter, Suite, TestCase } from "@playwright/test/reporter";
+
+export interface TestNexaReporterOptions {
+  /** TestNexa base URL, for example https://testnexa.example */
+  url?: string;
+  /** Project API token (`tnxp_...`, made by a Test Manager in the project). Never printed. */
+  token?: string;
+  /** Project key or id - checked against the token when finding or creating a cycle. */
+  project?: string;
+  /** An existing test cycle id. Omit and set `cycleName` to find or create one. */
+  cycle?: string;
+  /** Test cycle name to find or create (with `build`): every shard lands in one cycle. */
+  cycleName?: string;
+  /** Build / version of the test object. */
+  build?: string;
+  /** Test environment, for a created cycle. */
+  environment?: string;
+  /** Upload screenshots, traces and videos: all (`true`), none (`false`), or of failed tests (default). */
+  attachments?: boolean | "on-failure";
+  /** Fail the Playwright run when results can't be sent (default false: warn only). */
+  failOnError?: boolean;
+  /** Tests per request (default 500). */
+  chunkSize?: number;
+  /** Request timeout in ms (default 30000). */
+  timeout?: number;
+  /** Where lines are printed (default console.log). */
+  logger?: (line: string) => void;
+}
+
+export interface TestNexaEntry {
+  ref: string;
+  id: string;
+  classname: string;
+  name: string;
+  status: "passed" | "failed" | "timedOut" | "interrupted" | "skipped";
+  duration: number;
+  retries: number;
+  flaky: boolean;
+  steps: { title: string; status: "passed" | "failed"; error?: string }[];
+  message?: string;
+  stack?: string;
+}
+
+export const FORMAT: "testnexa-playwright/1";
+export function automationId(test: TestCase): string;
+export function titleOf(test: TestCase): { classname: string; name: string };
+export function statusOf(test: TestCase): TestNexaEntry["status"];
+export function toEntry(test: TestCase, ref: number | string): TestNexaEntry;
+export function chunk(entries: TestNexaEntry[], size: number): TestNexaEntry[][];
+export function attachmentsOf(
+  test: TestCase,
+  mode: TestNexaReporterOptions["attachments"],
+): TestCase["results"][number]["attachments"];
+
+export default class TestNexaReporter implements Reporter {
+  constructor(options?: TestNexaReporterOptions);
+  printsToStdio(): boolean;
+  onBegin(config: FullConfig, suite: Suite): void;
+  onTestEnd(test: TestCase): void;
+  onEnd(result?: FullResult): Promise<{ status?: FullResult["status"] } | undefined>;
+}
