@@ -21,8 +21,8 @@ It prints a code and opens TestNexa in the browser. Sign in, check that the
 code matches, pick the test project (or make one) and approve. Then `init`:
 
 1. receives a new **project API token** for that project, named
-   `playwright-init <computer> <date>` (listed with the project's API tokens,
-   where you can revoke it). The token is never printed;
+   `playwright-init <computer> <date>` (listed in TestNexa under Project
+   settings → API tokens, where you can revoke it). The token is never printed;
 2. writes `TESTNEXA_URL` and `TESTNEXA_TOKEN` to `.env` (asks before replacing
    an existing value) and adds `.env` to `.gitignore`;
 3. adds the reporter to `playwright.config.{ts,js,mjs,cjs}` with `project`,
@@ -85,8 +85,10 @@ TestNexa itself pulls this repository in as a git submodule at
 ## Configure
 
 You need a **project API token** (`tnxp_...`). A Test Manager makes it in
-TestNexa under the project's API tokens (`projects/<id>/api-tokens`). It is
-shown once. Keep it in a CI secret.
+TestNexa under **Project settings → API tokens** (`/project-settings`, API
+`projects/<id>/api-tokens`); the **Automation setup** tab there has the
+instance URL, the project id and ready-to-copy snippets. It is shown once.
+Keep it in a CI secret.
 
 ```js
 // playwright.config.ts
