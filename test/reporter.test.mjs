@@ -9,6 +9,7 @@ import TestNexaReporter, {
   attachmentsOf,
   automationId,
   chunk,
+  metadataOf,
   reasonOf,
   runIdOf,
   statusOf,
@@ -26,6 +27,7 @@ function fakeTest({ title = "adds an item", describe = ["Cart"], file = "cart.sp
     tags,
     results: results.map((row) => ({ steps: [], attachments: [], ...row })),
     titlePath: () => ["", "chromium", file, ...describe, title],
+    location: { file: `/abs/${file}`, line: 12, column: 3 },
     outcome: () => outcome,
   };
 }
@@ -119,6 +121,31 @@ describe("mapping a Playwright test", () => {
   });
 });
 
+describe("discovery metadata (TCO-26)", () => {
+  it("sends file, line, title path, tags, annotations and project", () => {
+    const test = fakeTest({
+      file: "checkout\\cart.spec.ts",
+      describe: ["Cart", "empty"],
+      tags: ["@smoke"],
+      annotations: [{ type: "issue", description: "JIRA-1" }, { type: "slow" }, null],
+    });
+    assert.deepEqual(metadataOf(test), {
+      file: "checkout/cart.spec.ts",
+      line: 12,
+      titlePath: ["Cart", "empty", "adds an item"],
+      tags: ["@smoke"],
+      annotations: [
+        { type: "issue", description: "JIRA-1" },
+        { type: "slow", description: "" },
+      ],
+      project: "chromium",
+    });
+    const entry = toEntry(test, 0);
+    assert.equal(entry.file, "checkout/cart.spec.ts");
+    assert.equal(entry.project, "chromium");
+  });
+});
+
 describe("run id and error reasons", () => {
   it("takes the run id from the option, TESTNEXA_RUN_ID, then the CI", () => {
     assert.equal(runIdOf("mine", { GITHUB_RUN_ID: "1" }), "mine");
@@ -202,7 +229,10 @@ describe("the reporter", () => {
     assert.equal(calls[1].init.headers.Authorization, `Bearer ${TOKEN}`);
     assert.equal(calls[1].init.headers["Content-Type"], "application/json");
     const body = JSON.parse(calls[1].init.body);
-    assert.equal(body.format, "testnexa-playwright/1");
+    assert.equal(body.format, "testnexa-playwright/2");
+    assert.equal(body.discover, "create-draft"); // the default
+    assert.equal(body.tests[1].file, "x.spec.ts");
+    assert.deepEqual(body.tests[1].titlePath, ["lost"]);
     assert.equal(body.run, "gh-7-1");
     assert.equal(body.tests.length, 2);
     assert.equal(body.tests[0].id, "TC-1");
@@ -292,5 +322,54 @@ describe("the reporter", () => {
     assert.equal(calls.length, 0);
     assert.match(lines.join("\n"), /Set `url` and `token`/);
     assert.match(lines.join("\n"), /Set `cycle`/);
+  });
+  it("sends the discover option and prints what discovery did", async () => {
+    mockFetch(() => ({
+      body: {
+        created: [],
+        updated: [],
+        counts: {},
+        unmatched: [],
+        executions: [],
+        discovered: {
+          mode: "create-draft",
+          reason: "",
+          created_cases: [{ id: "x", key: "TC-5", title: "adds an item", ref: "cart.spec.ts.Cart › adds an item" }],
+          recorded: [{ ref: "cart.spec.ts.Cart › adds an item", state: "linked", test_case: "TC-5" }],
+          pending_approval: [{ key: "TC-5", ref: "cart.spec.ts.Cart › adds an item", status: "passed" }],
+        },
+      },
+    }));
+    await run(reporter({ cycle: "c1" }), [fakeTest()]);
+    assert.equal(JSON.parse(calls[0].init.body).discover, "create-draft");
+    const printed = lines.join("\n");
+    assert.match(printed, /1 new tests linked as Draft test cases \(waiting for approval\): TC-5/);
+    assert.match(printed, /1 Draft test cases wait for approval/);
+
+    calls = [];
+    lines = [];
+    mockFetch(() => ({
+      body: {
+        unmatched: [{ classname: "x.spec.ts", name: "lost", status: "passed" }],
+        discovered: { mode: "record", reason: "This project API token may not create test cases.", created_cases: [], recorded: [{}], pending_approval: [] },
+      },
+    }));
+    await run(reporter({ cycle: "c1", discover: "record" }), [fakeTest()]);
+    assert.equal(JSON.parse(calls[0].init.body).discover, "record");
+    assert.match(lines.join("\n"), /Discovery: This project API token may not create test cases\./);
+    assert.match(lines.join("\n"), /kept as automated test candidates/);
+  });
+
+  it("discover off: unmatched tests are dropped as before; a bad value only warns", async () => {
+    mockFetch(() => ({ body: { unmatched: [{ classname: "x.spec.ts", name: "lost", status: "passed" }] } }));
+    await run(reporter({ cycle: "c1", discover: "off" }), [fakeTest()]);
+    assert.equal(JSON.parse(calls[0].init.body).discover, "off");
+    assert.match(lines.join("\n"), /nothing recorded for them/);
+
+    calls = [];
+    lines = [];
+    assert.equal(await run(reporter({ cycle: "c1", discover: "maybe" }), [fakeTest()]), undefined);
+    assert.equal(calls.length, 0);
+    assert.match(lines.join("\n"), /Set `discover` to one of create-draft, record, off \(got "maybe"\)/);
   });
 });

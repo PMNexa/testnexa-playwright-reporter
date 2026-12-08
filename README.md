@@ -70,6 +70,7 @@ export default defineConfig({
 | `environment` | `""` | Test environment of a created cycle. |
 | `attachments` | `'on-failure'` | Upload attachments of failed tests (`'on-failure'`), of every test (`true`), or none (`false`). 50 MB per file at most. |
 | `runId` | CI's run id | Id of this CI run, the same in every shard. Default: `TESTNEXA_RUN_ID`, else GitHub Actions (`GITHUB_RUN_ID` + attempt), GitLab, CircleCI, Buildkite, Azure Pipelines or Jenkins. |
+| `discover` | `'create-draft'` | What happens to a test that maps to no test case. See [Automated test discovery](#automated-test-discovery). |
 | `failOnError` | `false` | Fail the Playwright run when the results can't be sent. |
 | `chunkSize` | `500` | Tests per request. Large runs are sent in several requests. |
 | `timeout` | `30000` | Request timeout in ms. |
@@ -94,11 +95,46 @@ first source that matches wins:
    That is the `classname.name` Playwright's JUnit reporter writes, so the same
    Automation ID works for a JUnit XML import too.
 
-A test that maps to nothing is listed at the end of the run, and nothing is
-recorded for it:
+A test that maps to nothing is handled by the `discover` option (next
+section). By default it becomes a Draft test case, so you don't need to map
+anything before the first run.
+
+## Automated test discovery
+
+`discover` decides what happens to a test that maps to no test case:
+
+| `discover` | What happens |
+|---|---|
+| `'create-draft'` (default) | TestNexa records the test as an **automated test candidate** and creates a **Draft** test case for it. Title: the test title. Test steps: the top-level `test.step` titles, in order. Automation: automated, with the title path as its Automation ID, so the next run maps it. Folder: `Automated/<spec path>` (made if missing). Tags: copied, without `@TC-…` / `@testnexa:…`. |
+| `'record'` | TestNexa records the automated test candidate only. No test case is created. |
+| `'off'` | Nothing is recorded. The test is listed as unmatched. This was the behaviour before 0.4.0. |
+
+- **Approval still applies.** A Draft test case waits for approval. While the
+  project runs approved test cases only, it gets no test execution: its result
+  is kept on the candidate, and the run prints it as waiting for approval. Once
+  a person approves it, the next run records an execution pinned to the
+  approved version. In a project without that rule, the draft runs right away.
+- **Once per test.** The candidate is unique per project by its title path
+  (`<file>.<describe › … › title>`). Another shard, a retry or a second run
+  never creates a second candidate or test case. A test that runs in several
+  Playwright projects (browsers) is one candidate.
+- **Ignored stays ignored.** An ignored candidate never becomes a test case.
+- **Permissions.** Creating test cases needs a project API token that may
+  create them (`can_create_test_cases`, on by default when a Test Manager
+  makes the token), or a person with the right to create test cases. Without
+  it, TestNexa falls back to `record` and the run prints why.
+- Every created candidate and test case gets audit log rows, with the token as
+  the actor.
 
 ```
 [testnexa] Sent 42 results to test cycle 01a2…: 3 executions created, 38 updated (39 passed, 2 failed, 1 skipped).
+[testnexa] 2 new tests linked as Draft test cases (waiting for approval): TC-41, TC-42
+[testnexa] 2 Draft test cases wait for approval: their results were not recorded.
+```
+
+With `discover: 'off'`, unmatched tests are listed and nothing is recorded:
+
+```
 [testnexa] 1 tests matched no test case (nothing recorded for them):
 [testnexa]   - cart.spec.ts › Cart › removes an item
 ```
@@ -189,9 +225,11 @@ All requests send `Authorization: Bearer <project API token>`.
 
 - `POST /api/v1/cycles/find-or-create`. Body `{project, name, build, test_environment}`.
 - `POST /api/v1/cycles/<id>/results`. `Content-Type: application/json`, body
-  `{"format": "testnexa-playwright/1", "run": "<run id>", "tests": [{ref, id, classname, name, status, duration, message, stack, retries, flaky, steps: [{title, status, error}]}]}`.
-  The response lists `created`, `updated`, `refused`, `unmatched` and
-  `executions` (`ref` → test execution). It is the same endpoint as the JUnit
+  `{"format": "testnexa-playwright/2", "run": "<run id>", "discover": "create-draft", "tests": [{ref, id, classname, name, status, duration, message, stack, retries, flaky, steps: [{title, status, error}], file, line, titlePath, tags, annotations, project}]}`.
+  The server still reads `testnexa-playwright/1` (no discovery).
+  The response lists `created`, `updated`, `refused`, `unmatched`,
+  `executions` (`ref` → test execution) and, unless `discover` is `off`,
+  `discovered`: `{mode, reason, created_cases, recorded, pending_approval}`. It is the same endpoint as the JUnit
   XML import.
 - `POST /api/v1/cycles/<id>/results/attachments`. Multipart `test_execution`, `file`, `name`.
 

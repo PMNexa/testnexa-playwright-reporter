@@ -5,7 +5,9 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 
-export const FORMAT = "testnexa-playwright/1";
+export const FORMAT = "testnexa-playwright/2";
+/** What TestNexa does with a test that maps to no test case (TCO-26). */
+export const DISCOVER_MODES = ["create-draft", "record", "off"];
 const PREFIX = "[testnexa]";
 const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 // A tag that is a test case key (`@TC-123`), or any automation id after `@testnexa:`.
@@ -39,6 +41,23 @@ export function titleOf(test) {
   // [root, project, file, ...describes, title]
   if (path.length >= 4) return { classname: path[2], name: path.slice(3).join(" › ") };
   return { classname: "", name: path[path.length - 1] ?? "" };
+}
+
+/** What TestNexa keeps about a test for automated test discovery: spec
+ * file (relative to testDir), line, title path (describe blocks + title),
+ * tags, annotations and the Playwright project (browser) it ran in. */
+export function metadataOf(test) {
+  const path = typeof test.titlePath === "function" ? test.titlePath() : [test.title];
+  return {
+    file: path.length >= 4 ? String(path[2]).replace(/\\/g, "/") : "",
+    line: test.location?.line ?? null,
+    titlePath: path.length >= 4 ? path.slice(3).map(String) : [String(path[path.length - 1] ?? "")],
+    tags: [...(test.tags ?? [])].map(String),
+    annotations: (test.annotations ?? [])
+      .filter((row) => row && row.type)
+      .map((row) => ({ type: String(row.type), description: row.description == null ? "" : String(row.description) })),
+    project: path.length >= 4 ? String(path[1] ?? "") : "",
+  };
 }
 
 /** The status TestNexa records: passed / failed / timedOut / interrupted /
@@ -77,6 +96,7 @@ export function toEntry(test, ref) {
     ref: String(ref),
     id: automationId(test),
     ...titleOf(test),
+    ...metadataOf(test),
     status,
     duration: results.reduce((sum, row) => sum + (row.duration ?? 0), 0) / 1000,
     retries: Math.max(0, results.length - 1),
@@ -160,10 +180,16 @@ export default class TestNexaReporter {
       attachments: "on-failure",
       failOnError: false,
       chunkSize: 500,
+      discover: "create-draft",
       timeout: 30_000,
       ...options,
     };
     this.options.runId = runIdOf(this.options.runId);
+    if (this.options.discover == null || this.options.discover === "") this.options.discover = "create-draft";
+    // A bad option is reported like any other setup error: in onEnd, never a crash.
+    this.optionError = DISCOVER_MODES.includes(this.options.discover)
+      ? ""
+      : `Set \`discover\` to one of ${DISCOVER_MODES.join(", ")} (got "${this.options.discover}").`;
     this.tests = [];
     this.log = options.logger ?? ((line) => console.log(line));
   }
@@ -261,16 +287,24 @@ export default class TestNexaReporter {
   async send() {
     const { url, token } = this.options;
     if (!url || !token) throw new TestNexaError("Set `url` and `token` (TESTNEXA_URL, TESTNEXA_TOKEN) to report.");
+    if (this.optionError) throw new TestNexaError(this.optionError);
     const tests = this.suite?.allTests?.() ?? this.tests;
     const entries = tests.map((test, index) => toEntry(test, index));
     const cycle = await this.cycleId();
-    const totals = { created: 0, updated: 0, unmatched: [], refused: [], counts: {} };
+    const totals = {
+      created: 0,
+      updated: 0,
+      unmatched: [],
+      refused: [],
+      counts: {},
+      discovered: { createdCases: [], recorded: 0, pendingApproval: [], reasons: new Set() },
+    };
     const landed = new Map();
     for (const part of chunk(entries, this.options.chunkSize)) {
       const result = await this.request(`cycles/${cycle}/results`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ format: FORMAT, run: this.options.runId, tests: part }),
+        body: JSON.stringify({ format: FORMAT, run: this.options.runId, discover: this.options.discover, tests: part }),
       });
       totals.created += result.created?.length ?? 0;
       totals.updated += result.updated?.length ?? 0;
@@ -280,6 +314,13 @@ export default class TestNexaReporter {
         totals.counts[status] = (totals.counts[status] ?? 0) + count;
       }
       for (const row of result.executions ?? []) landed.set(String(row.ref), row.test_execution);
+      const found = result.discovered;
+      if (found) {
+        totals.discovered.createdCases.push(...(found.created_cases ?? []));
+        totals.discovered.recorded += found.recorded?.length ?? 0;
+        totals.discovered.pendingApproval.push(...(found.pending_approval ?? []));
+        if (found.reason) totals.discovered.reasons.add(found.reason);
+      }
     }
     let attached = 0;
     for (const [index, test] of tests.entries()) {
@@ -302,8 +343,22 @@ export default class TestNexaReporter {
         `${totals.updated} updated${counts ? ` (${counts})` : ""}${attached ? `, ${attached} attachments` : ""}.`,
     );
     for (const row of totals.refused) this.log(`${PREFIX} Refused ${row.key}: ${row.reason}`);
+    const found = totals.discovered;
+    if (found.createdCases.length) {
+      this.log(
+        `${PREFIX} ${found.createdCases.length} new tests linked as Draft test cases (waiting for approval): ` +
+          found.createdCases.map((row) => row.key).join(", "),
+      );
+    }
+    const waiting = new Set(found.pendingApproval.map((row) => row.key)).size;
+    if (waiting) this.log(`${PREFIX} ${waiting} Draft test cases wait for approval: their results were not recorded.`);
+    for (const reason of found.reasons) this.log(`${PREFIX} Discovery: ${reason}`);
     if (totals.unmatched.length) {
-      this.log(`${PREFIX} ${totals.unmatched.length} tests matched no test case (nothing recorded for them):`);
+      const what =
+        this.options.discover === "off"
+          ? "nothing recorded for them"
+          : "kept as automated test candidates, no test execution";
+      this.log(`${PREFIX} ${totals.unmatched.length} tests matched no test case (${what}):`);
       for (const row of totals.unmatched) {
         const title = [row.classname, row.name].filter(Boolean).join(" › ");
         this.log(`${PREFIX}   - ${title}${row.id ? ` [id ${row.id}]` : ""}`);

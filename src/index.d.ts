@@ -20,6 +20,11 @@ export interface TestNexaReporterOptions {
   /** Id of this CI run, the same in every shard: TestNexa combines their results (worst status wins).
    * Default: TESTNEXA_RUN_ID, else the CI's run id (GitHub Actions, GitLab, CircleCI, Buildkite, Azure, Jenkins). */
   runId?: string;
+  /** A test that maps to no test case (TCO-26): `create-draft` (default) records it as an automated test
+   * candidate and creates a Draft test case for it, which waits for approval (no test execution until approved
+   * when the project runs approved test cases only); `record` only records the candidate; `off` drops it.
+   * Creating test cases needs a token allowed to (`can_create_test_cases`), else TestNexa falls back to `record`. */
+  discover?: "create-draft" | "record" | "off";
   /** Fail the Playwright run when results can't be sent (default false: warn only). */
   failOnError?: boolean;
   /** Tests per request (default 500). */
@@ -40,11 +45,22 @@ export interface TestNexaEntry {
   retries: number;
   flaky: boolean;
   steps: { title: string; status: "passed" | "failed"; error?: string }[];
+  /** Spec file relative to testDir, line, describe blocks + title, tags, annotations, Playwright project. */
+  file: string;
+  line: number | null;
+  titlePath: string[];
+  tags: string[];
+  annotations: { type: string; description: string }[];
+  project: string;
   message?: string;
   stack?: string;
 }
 
-export const FORMAT: "testnexa-playwright/1";
+export const FORMAT: "testnexa-playwright/2";
+export const DISCOVER_MODES: ["create-draft", "record", "off"];
+export function metadataOf(
+  test: TestCase,
+): Pick<TestNexaEntry, "file" | "line" | "titlePath" | "tags" | "annotations" | "project">;
 export function automationId(test: TestCase): string;
 export function titleOf(test: TestCase): { classname: string; name: string };
 export function statusOf(test: TestCase): TestNexaEntry["status"];

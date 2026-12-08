@@ -8,6 +8,18 @@ A release is a tag `reporter-v<version>` on `main`/`develop` whose version
 matches `package.json`: `.github/workflows/reporter-release.yml` tests the
 package and publishes it to npm with provenance.
 
+## 0.4.0
+
+- Automated test discovery (TCO-26): new `discover` option, default
+  `'create-draft'`. A test that maps to no test case is recorded as an
+  automated test candidate and gets a Draft test case (title, `test.step`
+  titles as steps, folder `Automated/<spec path>`, tags), which waits for
+  approval. `'record'` keeps the candidate only; `'off'` is the old
+  behaviour. Needs a TestNexa server with TCO-26.
+- Payload `testnexa-playwright/2`: each test also sends `file`, `line`,
+  `titlePath`, `tags`, `annotations` and `project`.
+- The run prints the Draft test cases created and those waiting for approval.
+
 ## 0.3.0
 
 First release on the public npm registry: `npm i -D @testnexa/playwright-reporter`.
