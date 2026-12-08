@@ -344,13 +344,17 @@ export default class TestNexaReporter {
     );
     for (const row of totals.refused) this.log(`${PREFIX} Refused ${row.key}: ${row.reason}`);
     const found = totals.discovered;
+    const pending = new Set(found.pendingApproval.map((row) => row.key));
     if (found.createdCases.length) {
+      // "Waiting" only when TestNexa held their results back (the project runs approved test cases only).
+      const held = found.createdCases.every((row) => pending.has(row.key));
       this.log(
-        `${PREFIX} ${found.createdCases.length} new tests linked as Draft test cases (waiting for approval): ` +
+        `${PREFIX} ${found.createdCases.length} new tests linked as Draft test cases` +
+          `${held ? " (waiting for approval)" : ""}: ` +
           found.createdCases.map((row) => row.key).join(", "),
       );
     }
-    const waiting = new Set(found.pendingApproval.map((row) => row.key)).size;
+    const waiting = pending.size;
     if (waiting) this.log(`${PREFIX} ${waiting} Draft test cases wait for approval: their results were not recorded.`);
     for (const reason of found.reasons) this.log(`${PREFIX} Discovery: ${reason}`);
     if (totals.unmatched.length) {

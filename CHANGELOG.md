@@ -8,6 +8,12 @@ A release is a tag `reporter-v<version>` on `main`/`develop` whose version
 matches `package.json`: `.github/workflows/reporter-release.yml` tests the
 package and publishes it to npm with provenance.
 
+## 0.4.1
+
+- The run says "waiting for approval" only for Draft test cases TestNexa
+  held back (the project runs approved test cases only); drafts that already
+  got a test execution are not called waiting (TCO-26 QA).
+
 ## 0.4.0
 
 - Automated test discovery (TCO-26): new `discover` option, default

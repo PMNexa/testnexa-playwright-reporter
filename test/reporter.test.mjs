@@ -360,6 +360,26 @@ describe("the reporter", () => {
     assert.match(lines.join("\n"), /kept as automated test candidates/);
   });
 
+  it("drafts that already ran (no approval rule) are not called waiting for approval", async () => {
+    mockFetch(() => ({
+      body: {
+        created: ["TC-5"],
+        counts: { passed: 1 },
+        discovered: {
+          mode: "create-draft",
+          reason: "",
+          created_cases: [{ id: "x", key: "TC-5", title: "adds an item", ref: "r" }],
+          recorded: [{ ref: "r", state: "linked", test_case: "TC-5" }],
+          pending_approval: [],
+        },
+      },
+    }));
+    await run(reporter({ cycle: "c1" }), [fakeTest()]);
+    const printed = lines.join("\n");
+    assert.match(printed, /1 new tests linked as Draft test cases: TC-5/);
+    assert.doesNotMatch(printed, /waiting for approval|wait for approval/);
+  });
+
   it("discover off: unmatched tests are dropped as before; a bad value only warns", async () => {
     mockFetch(() => ({ body: { unmatched: [{ classname: "x.spec.ts", name: "lost", status: "passed" }] } }));
     await run(reporter({ cycle: "c1", discover: "off" }), [fakeTest()]);
