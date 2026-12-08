@@ -16,9 +16,10 @@ npm i -D @testnexa/playwright-reporter
 # or: pnpm add -D @testnexa/playwright-reporter / yarn add -D @testnexa/playwright-reporter
 ```
 
-It is published on the public npm registry with
+It is published on the public npm registry. From 0.5.1 on, every version is
+published from GitHub Actions with
 [provenance](https://docs.npmjs.com/generating-provenance-statements): npm shows
-the GitHub Actions run and commit it was built from. Changes per version are in
+the workflow run and commit it was built from. Changes per version are in
 [CHANGELOG.md](./CHANGELOG.md).
 
 Source: [PMNexa/testnexa-playwright-reporter](https://github.com/PMNexa/testnexa-playwright-reporter).
@@ -35,8 +36,12 @@ TestNexa itself pulls this repository in as a git submodule at
 2. After it is merged, tag the merge commit and push the tag:
    `git tag v<version> && git push origin v<version>`.
 3. The tag runs `reporter-release / publish`: the tests again, the tag must equal
-   `v<package.json version>`, then
-   `npm publish --provenance --access public` with the `NPM_TOKEN` repository secret.
+   `v<package.json version>`, then `npm publish --access public` through npm
+   [trusted publishing](https://docs.npmjs.com/trusted-publishers) (GitHub OIDC,
+   no npm token; provenance is automatic). The package's Trusted Publisher on
+   npmjs.com is `PMNexa` / `testnexa-playwright-reporter` / `reporter-release.yml`.
+   Keep no `NPM_TOKEN` secret on this repository: npm tokens can only stage a
+   version, and a token in the environment takes precedence over OIDC.
 4. In TestNexa, bump the `packages/playwright-reporter` submodule to the
    released commit (its CI runs the reporter against the backend).
 
