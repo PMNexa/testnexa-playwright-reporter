@@ -8,6 +8,21 @@ A release is a tag `v<version>` on `main` whose version matches
 `package.json`: `.github/workflows/reporter-release.yml` tests the package and
 publishes it to npm with provenance, through npm trusted publishing.
 
+## 0.6.0
+
+- `npx @testnexa/playwright-reporter init` (bin `testnexa-playwright`): connects
+  a Playwright project to TestNexa in one command - signs in through the
+  browser (device-code login: a Test Manager approves and picks the test
+  project, TestNexa issues a project API token named `playwright-init <host>
+  <date>`, revocable with the other API tokens), writes `TESTNEXA_URL` /
+  `TESTNEXA_TOKEN` to `.env` (asks before replacing a value, adds `.env` to
+  `.gitignore`), adds the reporter to `playwright.config.*` (or prints the
+  snippet), installs the package and prints the CI steps. `--yes` with
+  `--url --project --token` for scripted setup. Needs a TestNexa server with
+  CLI login (TCO-31).
+- `url` / `token` default to `TESTNEXA_URL` / `TESTNEXA_TOKEN` from the
+  environment, else from `.env` in the working directory.
+
 ## 0.5.1
 
 Release pipeline only, no change to the reporter.

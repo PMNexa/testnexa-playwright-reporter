@@ -2,8 +2,9 @@
 // TestNexa (TCO-17): one batched JSON post (chunked for large runs) to
 // `POST /api/v1/cycles/<id>/results` in `onEnd`, then failure attachments.
 // No runtime dependencies: Node 18+ `fetch`, `FormData`, `Blob`.
+import { readFileSync } from "node:fs";
 import { appendFile, readFile, stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 
 export const FORMAT = "testnexa-playwright/2";
 /** What TestNexa does with a test that maps to no test case (TCO-26). */
@@ -164,6 +165,42 @@ export function runIdOf(option, env = process.env) {
   return "";
 }
 
+/** `KEY=value` lines of a `.env` file (comments, `export `, quotes handled). */
+export function parseDotEnv(text) {
+  const values = {};
+  for (const raw of String(text ?? "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!match) continue;
+    let value = match[2].trim();
+    const quote = value[0];
+    if ((quote === '"' || quote === "'") && value.endsWith(quote) && value.length >= 2) value = value.slice(1, -1);
+    else value = value.replace(/\s+#.*$/, "");
+    values[match[1]] = value;
+  }
+  return values;
+}
+
+/** `url` / `token` when the config leaves them out: `TESTNEXA_URL` /
+ * `TESTNEXA_TOKEN` from the environment, else from `.env` in the working
+ * directory (what `init` writes, TCO-31). */
+export function credentialsOf(options, env = process.env, cwd = process.cwd()) {
+  let url = options.url || env.TESTNEXA_URL || "";
+  let token = options.token || env.TESTNEXA_TOKEN || "";
+  if (!url || !token) {
+    let file = {};
+    try {
+      file = parseDotEnv(readFileSync(join(cwd, ".env"), "utf8"));
+    } catch {
+      // no .env: nothing to read
+    }
+    url = url || file.TESTNEXA_URL || "";
+    token = token || file.TESTNEXA_TOKEN || "";
+  }
+  return { url, token };
+}
+
 /** A readable reason from a TestNexa error body: its field errors, else its message. */
 export function reasonOf(body) {
   const fields = body?.field_errors ?? body?.errors;
@@ -257,6 +294,7 @@ export default class TestNexaReporter {
       timeout: 30_000,
       ...options,
     };
+    Object.assign(this.options, credentialsOf(this.options));
     this.options.runId = runIdOf(this.options.runId);
     if (this.options.discover == null || this.options.discover === "") this.options.discover = "create-draft";
     // A bad option is reported like any other setup error: in onEnd, never a crash.

@@ -9,6 +9,43 @@ like any other result in TestNexa.
 Plain ESM JavaScript with TypeScript types. No runtime dependencies: it uses
 Node 18+ `fetch`. Needs `@playwright/test` 1.42 or newer.
 
+## Quick start: `init`
+
+In your Playwright project:
+
+```sh
+npx @testnexa/playwright-reporter init --url https://testnexa.example
+```
+
+It prints a code and opens TestNexa in the browser. Sign in, check that the
+code matches, pick the test project (or make one) and approve. Then `init`:
+
+1. receives a new **project API token** for that project, named
+   `playwright-init <computer> <date>` (listed with the project's API tokens,
+   where you can revoke it). The token is never printed;
+2. writes `TESTNEXA_URL` and `TESTNEXA_TOKEN` to `.env` (asks before replacing
+   an existing value) and adds `.env` to `.gitignore`;
+3. adds the reporter to `playwright.config.{ts,js,mjs,cjs}` with `project`,
+   `cycleName` / `build` from GitHub Actions and `discover: 'create-draft'`.
+   When it can't change the file safely, it prints the snippet instead;
+4. installs this package with your package manager (npm, pnpm, yarn or bun,
+   from the lockfile);
+5. prints the next steps: `npx playwright test`, the CI secret
+   (`gh secret set TESTNEXA_TOKEN`) and the workflow step.
+
+Running it again changes nothing that is already set up, and asks before it
+replaces the token. Only a Test Manager of the project can approve. The code
+expires after 10 minutes and works once; **Deny** in the browser stops `init`.
+
+Scripted setup, no questions and no browser (a token made in TestNexa):
+
+```sh
+npx @testnexa/playwright-reporter init --yes --url https://testnexa.example --project SHOP --token "$TESTNEXA_TOKEN"
+```
+
+Other options: `--no-open` (only print the link), `--skip-install`,
+`--cwd <dir>`, `--help`.
+
 ## Install
 
 ```sh
@@ -57,8 +94,8 @@ export default defineConfig({
   reporter: [
     ['list'],
     ['@testnexa/playwright-reporter', {
-      url: process.env.TESTNEXA_URL,          // e.g. https://testnexa.example
-      token: process.env.TESTNEXA_TOKEN,      // project API token
+      url: process.env.TESTNEXA_URL,          // e.g. https://testnexa.example (default: TESTNEXA_URL, else .env)
+      token: process.env.TESTNEXA_TOKEN,      // project API token (default: TESTNEXA_TOKEN, else .env)
       project: 'DEMO',                        // project key or id
       cycle: process.env.TESTNEXA_CYCLE,      // an existing test cycle id, OR omit it and set cycleName
       cycleName: `CI ${process.env.GITHUB_RUN_ID}`,
@@ -71,8 +108,8 @@ export default defineConfig({
 
 | Option | Default | Meaning |
 |---|---|---|
-| `url` | - | TestNexa base URL. |
-| `token` | - | Project API token. Never printed. |
+| `url` | `TESTNEXA_URL` | TestNexa base URL. Default: the `TESTNEXA_URL` environment variable, else `.env` in the working directory. |
+| `token` | `TESTNEXA_TOKEN` | Project API token. Never printed. Default: `TESTNEXA_TOKEN`, else `.env`. |
 | `project` | - | Project key or id. Checked against the token when a cycle is found or created. |
 | `cycle` | - | Id of an existing test cycle. |
 | `cycleName` | - | Used when `cycle` is not set: the open test cycle with this name and `build` is used, or created. |
