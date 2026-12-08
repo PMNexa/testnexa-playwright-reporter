@@ -173,6 +173,16 @@ anything before the first run.
   it, TestNexa falls back to `record` and the run prints why.
 - Every created candidate and test case gets audit log rows, with the token as
   the actor.
+- **A key never maps to another test's draft.** Draft test cases take the
+  project's next keys. So a `@TC-5` tag that named no test case yet would land on
+  whatever test the later draft `TC-5` was made for. TestNexa (with TCO-32)
+  never maps a test by key to a test case discovery made for another test: the
+  test maps by its title path instead. The run prints why its id was not used,
+  also for an id that matches no test case:
+
+  ```
+  [testnexa] Id TC-5 of cart.spec.ts › Cart › adds an item not used: TC-5 was made by automated test discovery for another automated test (auth.spec.ts.logs in), so this test is not mapped by that key.
+  ```
 
 ```
 [testnexa] Sent 42 results to test cycle 01a2…: 3 executions created, 38 updated (39 passed, 2 failed, 1 skipped).
@@ -310,6 +320,7 @@ All requests send `Authorization: Bearer <project API token>`.
   `{"format": "testnexa-playwright/2", "run": "<run id>", "discover": "create-draft", "tests": [{ref, id, classname, name, status, duration, message, stack, retries, flaky, steps: [{title, status, error}], file, line, titlePath, tags, annotations, project}]}`.
   The server still reads `testnexa-playwright/1` (no discovery).
   The response lists `created`, `updated`, `refused`, `unmatched`,
+  `unmapped_ids` (`{id, classname, name, reason, ref}`: why a test's explicit id did not map it),
   `executions` (`ref` → test execution) and, unless `discover` is `off`,
   `discovered`: `{mode, reason, created_cases, recorded, pending_approval}`. It is the same endpoint as the JUnit
   XML import.
