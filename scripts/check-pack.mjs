@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // TCO-27: guards what `npm publish` would upload. Fails when the tarball holds
 // anything but src/, README.md, LICENSE and package.json, when an entry the
-// package needs is missing, or (with RELEASE_TAG=reporter-vX.Y.Z) when the tag
+// package needs is missing, or (with RELEASE_TAG=vX.Y.Z) when the tag
 // does not match package.json's version. Used by the release workflow on PRs
 // (dry run) and before publishing on a tag.
 import { execFileSync } from "node:child_process";
@@ -36,7 +36,7 @@ if (pkg.publishConfig?.access !== "public") errors.push('publishConfig.access mu
 
 const tag = process.env.RELEASE_TAG;
 if (tag) {
-  const expected = `reporter-v${pkg.version}`;
+  const expected = `v${pkg.version}`;
   if (tag !== expected) errors.push(`tag ${tag} does not match package.json version (expected ${expected})`);
 }
 const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");

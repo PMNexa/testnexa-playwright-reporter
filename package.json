@@ -11,14 +11,13 @@
   ],
   "license": "MIT",
   "author": "TestNexa",
-  "homepage": "https://github.com/PMNexa/TestNexa/tree/main/packages/playwright-reporter#readme",
+  "homepage": "https://github.com/PMNexa/testnexa-playwright-reporter#readme",
   "bugs": {
-    "url": "https://github.com/PMNexa/TestNexa/issues"
+    "url": "https://github.com/PMNexa/testnexa-playwright-reporter/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/PMNexa/TestNexa.git",
-    "directory": "packages/playwright-reporter"
+    "url": "git+https://github.com/PMNexa/testnexa-playwright-reporter.git"
   },
   "type": "module",
   "main": "./src/index.js",

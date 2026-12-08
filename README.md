@@ -21,19 +21,24 @@ It is published on the public npm registry with
 the GitHub Actions run and commit it was built from. Changes per version are in
 [CHANGELOG.md](./CHANGELOG.md).
 
-Inside a checkout of this repository you can also use a path:
-`npm i -D ../packages/playwright-reporter` (that is how `e2e/` uses it).
+Source: [PMNexa/testnexa-playwright-reporter](https://github.com/PMNexa/testnexa-playwright-reporter).
+TestNexa itself pulls this repository in as a git submodule at
+`packages/playwright-reporter` and installs it by path
+(`npm i -D ../packages/playwright-reporter`).
 
 ### Releasing (maintainers)
 
 1. Bump `version` in `package.json` and add a `## <version>` section to
-   `CHANGELOG.md`, in a PR. The PR runs `reporter-release / dry-run`: unit tests,
-   the package contents check (`npm run pack:check`) and `npm publish --dry-run`.
+   `CHANGELOG.md`, in a PR to `main`. The PR runs `reporter-release / dry-run`
+   on Node 18, 20 and 22: unit tests, the package contents check
+   (`npm run pack:check`) and `npm publish --dry-run`.
 2. After it is merged, tag the merge commit and push the tag:
-   `git tag reporter-v<version> && git push origin reporter-v<version>`.
+   `git tag v<version> && git push origin v<version>`.
 3. The tag runs `reporter-release / publish`: the tests again, the tag must equal
-   `reporter-v<package.json version>`, then
+   `v<package.json version>`, then
    `npm publish --provenance --access public` with the `NPM_TOKEN` repository secret.
+4. In TestNexa, bump the `packages/playwright-reporter` submodule to the
+   released commit (its CI runs the reporter against the backend).
 
 ## Configure
 
@@ -271,6 +276,10 @@ All requests send `Authorization: Bearer <project API token>`.
 ## Development
 
 ```sh
-cd packages/playwright-reporter && npm test     # unit tests, mocked fetch
-scripts/ci/reporter-e2e.sh                      # sample project vs a bare backend (from the repo root)
+npm test     # unit tests, mocked fetch
+npm run pack:check   # what `npm publish` would upload
 ```
+
+The end-to-end test against a real TestNexa backend lives in TestNexa
+(`scripts/ci/reporter-e2e.sh`, `e2e/95-playwright-reporter.spec.mjs`) and runs
+in its CI on the submodule's pinned commit.
