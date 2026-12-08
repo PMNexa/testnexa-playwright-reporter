@@ -22,13 +22,20 @@ const files = JSON.parse(out)[0].files.map((f) => f.path).sort();
 
 const allowed = (path) => path.startsWith("src/") || ["README.md", "LICENSE", "package.json"].includes(path);
 for (const path of files) if (!allowed(path)) errors.push(`unexpected file in the package: ${path}`);
-for (const required of ["LICENSE", "README.md", "package.json", "src/index.js", "src/index.d.ts"]) {
+for (const required of ["LICENSE", "README.md", "package.json", "src/index.js", "src/index.d.ts", "src/cli.js", "src/init.js"]) {
   if (!files.includes(required)) errors.push(`missing from the package: ${required}`);
 }
 
 const exported = pkg.exports?.["."] ?? {};
 for (const target of [pkg.main, pkg.types, exported.types, exported.default]) {
   if (!target || !files.includes(target.replace(/^\.\//, ""))) errors.push(`entry point not in the package: ${target}`);
+}
+// `npx @testnexa/playwright-reporter init` (TCO-31): the one bin, so npx runs it.
+const bins = Object.values(pkg.bin ?? {});
+if (bins.length !== 1) errors.push("package.json needs exactly one bin (npx runs it)");
+for (const target of bins) {
+  if (!files.includes(target.replace(/^\.\//, ""))) errors.push(`bin not in the package: ${target}`);
+  else if (!readFileSync(join(root, target), "utf8").startsWith("#!/usr/bin/env node")) errors.push(`bin has no node shebang: ${target}`);
 }
 if (!pkg.license || pkg.license === "UNLICENSED") errors.push("package.json needs an open-source license");
 if (pkg.private) errors.push("package.json is private");

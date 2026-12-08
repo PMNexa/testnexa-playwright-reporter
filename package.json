@@ -1,6 +1,6 @@
 {
   "name": "@testnexa/playwright-reporter",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Playwright reporter that sends test results to TestNexa as test executions in a test cycle.",
   "keywords": [
     "playwright",
@@ -22,6 +22,9 @@
   "type": "module",
   "main": "./src/index.js",
   "types": "./src/index.d.ts",
+  "bin": {
+    "testnexa-playwright": "src/cli.js"
+  },
   "exports": {
     ".": {
       "types": "./src/index.d.ts",
@@ -43,7 +46,7 @@
     "access": "public"
   },
   "scripts": {
-    "test": "node --test test/reporter.test.mjs",
+    "test": "node --test test/reporter.test.mjs test/init.test.mjs",
     "pack:check": "node scripts/check-pack.mjs"
   }
 }

@@ -1,9 +1,11 @@
 import type { FullConfig, FullResult, Reporter, Suite, TestCase } from "@playwright/test/reporter";
 
 export interface TestNexaReporterOptions {
-  /** TestNexa base URL, for example https://testnexa.example */
+  /** TestNexa base URL, for example https://testnexa.example. Default: `TESTNEXA_URL` from the environment, else
+   * from `.env` in the working directory. */
   url?: string;
-  /** Project API token (`tnxp_...`, made by a Test Manager in the project). Never printed. */
+  /** Project API token (`tnxp_...`, made by a Test Manager in the project, or by `init`). Never printed.
+   * Default: `TESTNEXA_TOKEN` from the environment, else from `.env` in the working directory. */
   token?: string;
   /** Project key or id - checked against the token when finding or creating a cycle. */
   project?: string;
@@ -64,6 +66,12 @@ export const FORMAT: "testnexa-playwright/2";
 export const DISCOVER_MODES: ["create-draft", "record", "off"];
 export const MAX_SUMMARY_FAILURES: 50;
 export function baseOf(url: string | undefined): string;
+export function parseDotEnv(text: string): Record<string, string>;
+export function credentialsOf(
+  options: { url?: string; token?: string },
+  env?: Record<string, string | undefined>,
+  cwd?: string,
+): { url: string; token: string };
 export function cycleUrl(url: string | undefined, cycle: string): string;
 export function executionUrl(url: string | undefined, execution: string): string;
 export function tally(entries: Pick<TestNexaEntry, "status">[]): { passed: number; failed: number; skipped: number };
