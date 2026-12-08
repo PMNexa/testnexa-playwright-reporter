@@ -8,6 +8,21 @@ A release is a tag `reporter-v<version>` on `main`/`develop` whose version
 matches `package.json`: `.github/workflows/reporter-release.yml` tests the
 package and publishes it to npm with provenance.
 
+## 0.5.0
+
+- Run summary (TCO-25): the run ends with one line of totals and the test
+  cycle's link, for example
+  `[testnexa] 42 results → cycle "CI 1234" (39 passed, 2 failed, 1 skipped)`
+  and `[testnexa] Open: https://testnexa.example/test-execution/cycles/<id>`.
+- On GitHub Actions (`GITHUB_STEP_SUMMARY` set) the reporter appends a
+  Markdown summary to the job's step summary: totals, the cycle's link, the
+  failed tests (at most 50: title, test case key linked to its test
+  execution), unmatched tests and Draft test cases.
+- New option `summary` (default `true`). `false` prints the one-line totals
+  only and writes no step summary.
+- Every printed line is now redacted: the token never appears, even inside a
+  cycle name or test title.
+
 ## 0.4.1
 
 - The run says "waiting for approval" only for Draft test cases TestNexa

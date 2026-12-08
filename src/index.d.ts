@@ -25,6 +25,10 @@ export interface TestNexaReporterOptions {
    * when the project runs approved test cases only); `record` only records the candidate; `off` drops it.
    * Creating test cases needs a token allowed to (`can_create_test_cases`), else TestNexa falls back to `record`. */
   discover?: "create-draft" | "record" | "off";
+  /** Print the run summary - created / used cycle, details, the cycle's link - and, on GitHub Actions
+   * (`GITHUB_STEP_SUMMARY` set), append a Markdown summary to the job's step summary (default true).
+   * `false`: print the one-line totals only and write no step summary. */
+  summary?: boolean;
   /** Fail the Playwright run when results can't be sent (default false: warn only). */
   failOnError?: boolean;
   /** Tests per request (default 500). */
@@ -58,6 +62,26 @@ export interface TestNexaEntry {
 
 export const FORMAT: "testnexa-playwright/2";
 export const DISCOVER_MODES: ["create-draft", "record", "off"];
+export const MAX_SUMMARY_FAILURES: 50;
+export function baseOf(url: string | undefined): string;
+export function cycleUrl(url: string | undefined, cycle: string): string;
+export function executionUrl(url: string | undefined, execution: string): string;
+export function tally(entries: Pick<TestNexaEntry, "status">[]): { passed: number; failed: number; skipped: number };
+export function totalsLine(
+  total: number,
+  cycle: { id: string; name?: string },
+  counts: { passed: number; failed: number; skipped: number },
+): string;
+export function stepSummary(input: {
+  url: string | undefined;
+  cycle: { id: string; name?: string };
+  total: number;
+  counts: { passed: number; failed: number; skipped: number };
+  failures: { title: string; status: string; key: string; execution: string }[];
+  unmatched: number;
+  drafts: number;
+  waiting: number;
+}): string;
 export function metadataOf(
   test: TestCase,
 ): Pick<TestNexaEntry, "file" | "line" | "titlePath" | "tags" | "annotations" | "project">;

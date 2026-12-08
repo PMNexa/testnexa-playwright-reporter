@@ -2,7 +2,7 @@
 // TestNexa (TCO-17): one batched JSON post (chunked for large runs) to
 // `POST /api/v1/cycles/<id>/results` in `onEnd`, then failure attachments.
 // No runtime dependencies: Node 18+ `fetch`, `FormData`, `Blob`.
-import { readFile, stat } from "node:fs/promises";
+import { appendFile, readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 
 export const FORMAT = "testnexa-playwright/2";
@@ -10,6 +10,9 @@ export const FORMAT = "testnexa-playwright/2";
 export const DISCOVER_MODES = ["create-draft", "record", "off"];
 const PREFIX = "[testnexa]";
 const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+/** Failed tests listed in the GitHub Actions step summary at most. */
+export const MAX_SUMMARY_FAILURES = 50;
+const FAILED = new Set(["failed", "timedOut", "interrupted"]);
 // A tag that is a test case key (`@TC-123`), or any automation id after `@testnexa:`.
 const KEY_TAG = /^@([A-Za-z][A-Za-z0-9_]*-\d+)$/;
 const ID_TAG = /^@testnexa:(.+)$/i;
@@ -172,6 +175,75 @@ export function reasonOf(body) {
   return String(body?.message ?? body?.detail ?? JSON.stringify(body)).slice(0, 300);
 }
 
+/** The TestNexa base URL without trailing slashes. */
+export function baseOf(url) {
+  return String(url ?? "").replace(/\/+$/, "");
+}
+
+/** The cycle screen (`/test-execution/cycles/:id`) and the run screen of a
+ * test execution (`/test-execution/run/:id`) in TestNexa's web app. */
+export function cycleUrl(url, cycle) {
+  return `${baseOf(url)}/test-execution/cycles/${encodeURIComponent(cycle)}`;
+}
+export function executionUrl(url, execution) {
+  return `${baseOf(url)}/test-execution/run/${encodeURIComponent(execution)}`;
+}
+
+/** Results per outcome as TestNexa records them: passed, failed (failed,
+ * timedOut, interrupted), skipped. */
+export function tally(entries) {
+  const counts = { passed: 0, failed: 0, skipped: 0 };
+  for (const entry of entries) {
+    if (FAILED.has(entry.status)) counts.failed += 1;
+    else if (entry.status === "skipped") counts.skipped += 1;
+    else counts.passed += 1;
+  }
+  return counts;
+}
+
+/** The one-line run summary: `42 results → cycle "CI 1234" (39 passed, 2 failed, 1 skipped)`. */
+export function totalsLine(total, cycle, counts) {
+  const name = cycle.name ? `"${cycle.name}"` : cycle.id;
+  return `${total} results → cycle ${name} (${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped)`;
+}
+
+/** Text safe in a Markdown table cell: one line, no `|`, no HTML. */
+const cell = (text) =>
+  String(text ?? "")
+    .replace(/\s+/g, " ")
+    .replace(/[\\`*_[\]<>|]/g, (char) => `\\${char}`)
+    .trim();
+
+/** The GitHub Actions step summary (Markdown): totals, cycle link, failed
+ * tests (at most 50: title, test case key, link to its test execution),
+ * unmatched tests and Draft test cases. */
+export function stepSummary({ url, cycle, total, counts, failures, unmatched, drafts, waiting }) {
+  const name = cycle.name ? `"${cell(cycle.name)}"` : cell(cycle.id);
+  const lines = [
+    `### TestNexa: test cycle ${name}`,
+    "",
+    `**${total} results**: ${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped.`,
+    "",
+    `[Open the test cycle in TestNexa](${cycleUrl(url, cycle.id)})`,
+    "",
+  ];
+  if (failures.length) {
+    lines.push(`#### Failed tests (${failures.length})`, "", "| Test | Test case | Status |", "|---|---|---|");
+    for (const row of failures.slice(0, MAX_SUMMARY_FAILURES)) {
+      const key = row.key ? `[${cell(row.key)}](${executionUrl(url, row.execution)})` : "not matched";
+      lines.push(`| ${cell(row.title)} | ${key} | ${cell(row.status)} |`);
+    }
+    if (failures.length > MAX_SUMMARY_FAILURES) {
+      lines.push("", `…and ${failures.length - MAX_SUMMARY_FAILURES} more failed tests: see the test cycle.`);
+    }
+    lines.push("");
+  }
+  if (unmatched) lines.push(`- ${unmatched} tests matched no test case.`);
+  if (drafts) lines.push(`- ${drafts} new tests linked as Draft test cases${waiting ? ` (${waiting} waiting for approval)` : ""}.`);
+  if (unmatched || drafts) lines.push("");
+  return `${lines.join("\n")}\n`;
+}
+
 class TestNexaError extends Error {}
 
 export default class TestNexaReporter {
@@ -181,6 +253,7 @@ export default class TestNexaReporter {
       failOnError: false,
       chunkSize: 500,
       discover: "create-draft",
+      summary: true,
       timeout: 30_000,
       ...options,
     };
@@ -191,7 +264,9 @@ export default class TestNexaReporter {
       ? ""
       : `Set \`discover\` to one of ${DISCOVER_MODES.join(", ")} (got "${this.options.discover}").`;
     this.tests = [];
-    this.log = options.logger ?? ((line) => console.log(line));
+    // Every printed line goes through `redact`: the token never appears in the output.
+    const print = options.logger ?? ((line) => console.log(line));
+    this.log = (line) => print(this.redact(line));
   }
 
   printsToStdio() {
@@ -215,11 +290,11 @@ export default class TestNexaReporter {
   }
 
   warn(message) {
-    this.log(`${PREFIX} ${this.redact(message)}`);
+    this.log(`${PREFIX} ${message}`);
   }
 
   async request(path, init) {
-    const base = String(this.options.url).replace(/\/+$/, "");
+    const base = baseOf(this.options.url);
     let response;
     try {
       response = await fetch(`${base}/api/v1/${path}`, {
@@ -259,7 +334,10 @@ export default class TestNexaReporter {
         test_environment: environment ?? "",
       }),
     });
-    this.log(`${PREFIX} ${found.created ? "Created" : "Using"} test cycle "${found.name}" (${found.id}).`);
+    if (this.options.summary !== false) {
+      this.log(`${PREFIX} ${found.created ? "Created" : "Using"} test cycle "${found.name}" (${found.id}).`);
+    }
+    this.cycleName = found.name ?? "";
     return found.id;
   }
 
@@ -313,7 +391,9 @@ export default class TestNexaReporter {
       for (const [status, count] of Object.entries(result.counts ?? {})) {
         totals.counts[status] = (totals.counts[status] ?? 0) + count;
       }
-      for (const row of result.executions ?? []) landed.set(String(row.ref), row.test_execution);
+      for (const row of result.executions ?? []) {
+        landed.set(String(row.ref), { id: row.test_execution, key: row.key ?? "" });
+      }
       const found = result.discovered;
       if (found) {
         totals.discovered.createdCases.push(...(found.created_cases ?? []));
@@ -324,7 +404,7 @@ export default class TestNexaReporter {
     }
     let attached = 0;
     for (const [index, test] of tests.entries()) {
-      const executionId = landed.get(String(index));
+      const executionId = landed.get(String(index))?.id;
       if (!executionId) continue;
       for (const attachment of attachmentsOf(test, this.options.attachments)) {
         try {
@@ -334,38 +414,74 @@ export default class TestNexaReporter {
         }
       }
     }
-    const counts = Object.entries(totals.counts)
-      .filter(([, count]) => count)
-      .map(([status, count]) => `${count} ${status}`)
-      .join(", ");
-    this.log(
-      `${PREFIX} Sent ${entries.length} results to test cycle ${cycle}: ${totals.created} executions created, ` +
-        `${totals.updated} updated${counts ? ` (${counts})` : ""}${attached ? `, ${attached} attachments` : ""}.`,
-    );
-    for (const row of totals.refused) this.log(`${PREFIX} Refused ${row.key}: ${row.reason}`);
+    const detailed = this.options.summary !== false;
     const found = totals.discovered;
     const pending = new Set(found.pendingApproval.map((row) => row.key));
-    if (found.createdCases.length) {
-      // "Waiting" only when TestNexa held their results back (the project runs approved test cases only).
-      const held = found.createdCases.every((row) => pending.has(row.key));
+    if (detailed) {
+      const counts = Object.entries(totals.counts)
+        .filter(([, count]) => count)
+        .map(([status, count]) => `${count} ${status}`)
+        .join(", ");
       this.log(
-        `${PREFIX} ${found.createdCases.length} new tests linked as Draft test cases` +
-          `${held ? " (waiting for approval)" : ""}: ` +
-          found.createdCases.map((row) => row.key).join(", "),
+        `${PREFIX} Sent ${entries.length} results to test cycle ${cycle}: ${totals.created} executions created, ` +
+          `${totals.updated} updated${counts ? ` (${counts})` : ""}${attached ? `, ${attached} attachments` : ""}.`,
       );
+      for (const row of totals.refused) this.log(`${PREFIX} Refused ${row.key}: ${row.reason}`);
+      if (found.createdCases.length) {
+        // "Waiting" only when TestNexa held their results back (the project runs approved test cases only).
+        const held = found.createdCases.every((row) => pending.has(row.key));
+        this.log(
+          `${PREFIX} ${found.createdCases.length} new tests linked as Draft test cases` +
+            `${held ? " (waiting for approval)" : ""}: ` +
+            found.createdCases.map((row) => row.key).join(", "),
+        );
+      }
+      if (pending.size) this.log(`${PREFIX} ${pending.size} Draft test cases wait for approval: their results were not recorded.`);
+      for (const reason of found.reasons) this.log(`${PREFIX} Discovery: ${reason}`);
+      if (totals.unmatched.length) {
+        const what =
+          this.options.discover === "off"
+            ? "nothing recorded for them"
+            : "kept as automated test candidates, no test execution";
+        this.log(`${PREFIX} ${totals.unmatched.length} tests matched no test case (${what}):`);
+        for (const row of totals.unmatched) {
+          const title = [row.classname, row.name].filter(Boolean).join(" › ");
+          this.log(`${PREFIX}   - ${title}${row.id ? ` [id ${row.id}]` : ""}`);
+        }
+      }
     }
-    const waiting = pending.size;
-    if (waiting) this.log(`${PREFIX} ${waiting} Draft test cases wait for approval: their results were not recorded.`);
-    for (const reason of found.reasons) this.log(`${PREFIX} Discovery: ${reason}`);
-    if (totals.unmatched.length) {
-      const what =
-        this.options.discover === "off"
-          ? "nothing recorded for them"
-          : "kept as automated test candidates, no test execution";
-      this.log(`${PREFIX} ${totals.unmatched.length} tests matched no test case (${what}):`);
-      for (const row of totals.unmatched) {
-        const title = [row.classname, row.name].filter(Boolean).join(" › ");
-        this.log(`${PREFIX}   - ${title}${row.id ? ` [id ${row.id}]` : ""}`);
+    // The run's summary: one line of totals, then (unless `summary: false`) the cycle's link.
+    const where = { id: String(cycle), name: this.cycleName ?? "" };
+    const tallied = tally(entries);
+    this.log(`${PREFIX} ${totalsLine(entries.length, where, tallied)}`);
+    if (!detailed) return totals;
+    this.log(`${PREFIX} Open: ${cycleUrl(this.options.url, where.id)}`);
+    // TODO(TCO-28): link the automated tests inbox once it exists.
+    const file = process.env.GITHUB_STEP_SUMMARY;
+    if (file) {
+      const failures = entries
+        .filter((entry) => FAILED.has(entry.status))
+        .map((entry) => ({
+          title: this.redact([entry.classname, entry.name].filter(Boolean).join(" › ")),
+          status: entry.status,
+          key: landed.get(entry.ref)?.key ?? "",
+          execution: landed.get(entry.ref)?.id ?? "",
+        }));
+      const markdown = stepSummary({
+        url: this.options.url,
+        // Redacted before Markdown escaping changes how the token is written.
+        cycle: { id: where.id, name: this.redact(where.name) },
+        total: entries.length,
+        counts: tallied,
+        failures,
+        unmatched: totals.unmatched.length,
+        drafts: found.createdCases.length,
+        waiting: pending.size,
+      });
+      try {
+        await appendFile(file, this.redact(markdown));
+      } catch (error) {
+        this.warn(`GitHub Actions step summary not written: ${error?.message ?? error}`);
       }
     }
     return totals;

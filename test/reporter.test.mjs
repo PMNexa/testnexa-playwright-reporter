@@ -1,6 +1,6 @@
 // Unit tests (node:test, mocked fetch): `node --test test/`.
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -9,10 +9,13 @@ import TestNexaReporter, {
   attachmentsOf,
   automationId,
   chunk,
+  cycleUrl,
+  executionUrl,
   metadataOf,
   reasonOf,
   runIdOf,
   statusOf,
+  stepSummary,
   titleOf,
   toEntry,
 } from "../src/index.js";
@@ -391,5 +394,123 @@ describe("the reporter", () => {
     assert.equal(await run(reporter({ cycle: "c1", discover: "maybe" }), [fakeTest()]), undefined);
     assert.equal(calls.length, 0);
     assert.match(lines.join("\n"), /Set `discover` to one of create-draft, record, off \(got "maybe"\)/);
+  });
+
+  describe("run summary and GitHub Actions step summary (TCO-25)", () => {
+    let dir;
+    let summaryFile;
+    const savedEnv = process.env.GITHUB_STEP_SUMMARY;
+
+    beforeEach(async () => {
+      dir = await mkdtemp(join(tmpdir(), "tn-summary-"));
+      summaryFile = join(dir, "step-summary.md");
+      delete process.env.GITHUB_STEP_SUMMARY;
+    });
+    afterEach(() => {
+      if (savedEnv === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+      else process.env.GITHUB_STEP_SUMMARY = savedEnv;
+    });
+
+    const failing = (title, tag) =>
+      fakeTest({ title, tags: tag ? [tag] : [], outcome: "unexpected", results: [{ status: "failed", error: { message: "boom" } }] });
+
+    function mockRun({ failures = 1, name = "CI 1234" } = {}) {
+      mockFetch((url, init) => {
+        if (url.endsWith("/cycles/find-or-create")) return { body: { id: "c42", name, created: false } };
+        const sent = JSON.parse(init.body);
+        return {
+          body: {
+            created: [],
+            updated: sent.tests.filter((row) => row.id).map((row) => row.id),
+            counts: { passed: 1, failed: failures },
+            unmatched: sent.tests.filter((row) => !row.id).map((row) => ({ classname: row.classname, name: row.name, status: row.status })),
+            executions: sent.tests
+              .filter((row) => row.id)
+              .map((row) => ({ ref: row.ref, test_execution: `e-${row.id}`, key: row.id })),
+            discovered: { mode: "create-draft", reason: "", created_cases: [{ key: "TC-9" }], recorded: [], pending_approval: [{ key: "TC-9" }] },
+          },
+        };
+      });
+    }
+
+    it("builds cycle and execution links from `url` with no double slash", () => {
+      assert.equal(cycleUrl("https://tn.example///", "c1"), "https://tn.example/test-execution/cycles/c1");
+      assert.equal(cycleUrl("https://tn.example", "c1"), "https://tn.example/test-execution/cycles/c1");
+      assert.equal(cycleUrl("https://tn.example/sub/", "c1"), "https://tn.example/sub/test-execution/cycles/c1");
+      assert.equal(executionUrl("https://tn.example/", "e1"), "https://tn.example/test-execution/run/e1");
+    });
+
+    it("prints the totals line and the cycle URL last", async () => {
+      mockRun();
+      await run(reporter({ cycleName: "CI 1234" }), [fakeTest({ tags: ["@TC-1"] }), failing("breaks", "@TC-2"), fakeTest({ title: "later", outcome: "skipped", results: [{ status: "skipped" }] })]);
+      assert.equal(lines.at(-2), '[testnexa] 3 results → cycle "CI 1234" (1 passed, 1 failed, 1 skipped)');
+      assert.equal(lines.at(-1), "[testnexa] Open: https://tn.example/test-execution/cycles/c42");
+      assert.doesNotMatch(lines.join("\n"), /\/\/test-execution/);
+    });
+
+    it("a cycle given by id: the totals name the id", async () => {
+      mockFetch(() => ({ body: { counts: {} } }));
+      await run(reporter({ cycle: "c9" }), [fakeTest()]);
+      assert.equal(lines.at(-2), "[testnexa] 1 results → cycle c9 (1 passed, 0 failed, 0 skipped)");
+      assert.equal(lines.at(-1), "[testnexa] Open: https://tn.example/test-execution/cycles/c9");
+    });
+
+    it("no GITHUB_STEP_SUMMARY: no file is written", async () => {
+      mockRun();
+      await run(reporter({ cycleName: "CI 1234" }), [failing("breaks", "@TC-2")]);
+      assert.deepEqual(await readdir(dir), []);
+    });
+
+    it("appends (never overwrites) a Markdown step summary: totals, cycle link, failed tests with links", async () => {
+      await writeFile(summaryFile, "## Earlier step\n");
+      process.env.GITHUB_STEP_SUMMARY = summaryFile;
+      mockRun();
+      await run(reporter({ cycleName: "CI 1234" }), [fakeTest({ tags: ["@TC-1"] }), failing("breaks | badly", "@TC-2"), failing("lost")]);
+      const text = await readFile(summaryFile, "utf8");
+      assert.ok(text.startsWith("## Earlier step\n"));
+      assert.match(text, /### TestNexa: test cycle "CI 1234"/);
+      assert.match(text, /\*\*3 results\*\*: 1 passed, 2 failed, 0 skipped\./);
+      assert.match(text, /\[Open the test cycle in TestNexa\]\(https:\/\/tn\.example\/test-execution\/cycles\/c42\)/);
+      assert.match(text, /\| cart\.spec\.ts › Cart › breaks \\\| badly \| \[TC-2\]\(https:\/\/tn\.example\/test-execution\/run\/e-TC-2\) \| failed \|/);
+      assert.match(text, /\| cart\.spec\.ts › Cart › lost \| not matched \| failed \|/);
+      assert.match(text, /- 1 tests matched no test case\./);
+      assert.match(text, /- 1 new tests linked as Draft test cases \(1 waiting for approval\)\./);
+
+      // A second run (another shard) appends below.
+      await run(reporter({ cycleName: "CI 1234" }), [fakeTest({ tags: ["@TC-1"] })]);
+      const again = await readFile(summaryFile, "utf8");
+      assert.ok(again.startsWith(text));
+      assert.equal(again.match(/### TestNexa/g).length, 2);
+    });
+
+    it("lists at most 50 failed tests", () => {
+      const failures = Array.from({ length: 60 }, (_, index) => ({ title: `t${index}`, status: "failed", key: `TC-${index}`, execution: `e${index}` }));
+      const text = stepSummary({ url: "https://tn.example", cycle: { id: "c1" }, total: 60, counts: { passed: 0, failed: 60, skipped: 0 }, failures, unmatched: 0, drafts: 0, waiting: 0 });
+      assert.equal(text.match(/test-execution\/run\//g).length, 50);
+      assert.match(text, /#### Failed tests \(60\)/);
+      assert.match(text, /and 10 more failed tests/);
+      assert.doesNotMatch(text, /TC-50\]/);
+    });
+
+    it("summary: false prints the one-line totals only and writes no step summary", async () => {
+      process.env.GITHUB_STEP_SUMMARY = summaryFile;
+      mockRun();
+      await run(reporter({ cycleName: "CI 1234", summary: false }), [fakeTest({ tags: ["@TC-1"] }), failing("lost")]);
+      assert.deepEqual(lines, ['[testnexa] 2 results → cycle "CI 1234" (1 passed, 1 failed, 0 skipped)']);
+      assert.deepEqual(await readdir(dir), []);
+    });
+
+    it("the token never appears in the console or the step summary", async () => {
+      process.env.GITHUB_STEP_SUMMARY = summaryFile;
+      // The worst case: the token sits in every name the server and the tests send back.
+      mockRun({ name: `CI ${TOKEN}` });
+      await run(reporter({ cycleName: `CI ${TOKEN}`, url: `https://tn.example/${TOKEN}/` }), [failing(`leaks ${TOKEN}`, "@TC-2")]);
+      const printed = lines.join("\n");
+      const text = await readFile(summaryFile, "utf8");
+      assert.match(printed, /Open: /);
+      assert.match(text, /Failed tests/);
+      assert.doesNotMatch(printed, /secret-token-value/);
+      assert.doesNotMatch(text, /secret-token-value/);
+    });
   });
 });

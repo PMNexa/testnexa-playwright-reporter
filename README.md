@@ -71,6 +71,7 @@ export default defineConfig({
 | `attachments` | `'on-failure'` | Upload attachments of failed tests (`'on-failure'`), of every test (`true`), or none (`false`). 50 MB per file at most. |
 | `runId` | CI's run id | Id of this CI run, the same in every shard. Default: `TESTNEXA_RUN_ID`, else GitHub Actions (`GITHUB_RUN_ID` + attempt), GitLab, CircleCI, Buildkite, Azure Pipelines or Jenkins. |
 | `discover` | `'create-draft'` | What happens to a test that maps to no test case. See [Automated test discovery](#automated-test-discovery). |
+| `summary` | `true` | Print the run summary (details and the cycle's link) and, on GitHub Actions, append a step summary. `false`: print the one-line totals only. See [Run summary](#run-summary). |
 | `failOnError` | `false` | Fail the Playwright run when the results can't be sent. |
 | `chunkSize` | `500` | Tests per request. Large runs are sent in several requests. |
 | `timeout` | `30000` | Request timeout in ms. |
@@ -130,6 +131,8 @@ anything before the first run.
 [testnexa] Sent 42 results to test cycle 01a2…: 3 executions created, 38 updated (39 passed, 2 failed, 1 skipped).
 [testnexa] 2 new tests linked as Draft test cases (waiting for approval): TC-41, TC-42
 [testnexa] 2 Draft test cases wait for approval: their results were not recorded.
+[testnexa] 42 results → cycle "CI 1234" (39 passed, 2 failed, 1 skipped)
+[testnexa] Open: https://testnexa.example/test-execution/cycles/01a2…
 ```
 
 With `discover: 'off'`, unmatched tests are listed and nothing is recorded:
@@ -138,6 +141,38 @@ With `discover: 'off'`, unmatched tests are listed and nothing is recorded:
 [testnexa] 1 tests matched no test case (nothing recorded for them):
 [testnexa]   - cart.spec.ts › Cart › removes an item
 ```
+
+## Run summary
+
+The run ends with its totals and a link to the test cycle in TestNexa:
+
+```
+[testnexa] 42 results → cycle "CI 1234" (39 passed, 2 failed, 1 skipped)
+[testnexa] Open: https://testnexa.example/test-execution/cycles/01a2…
+```
+
+The link is built from `url` (a trailing slash is fine). The counts are the
+run's own results: failed includes timed out and interrupted tests; a flaky
+test counts as passed.
+
+**GitHub Actions.** When `GITHUB_STEP_SUMMARY` is set (it is in every GitHub
+Actions job), the reporter appends a Markdown block to the job's step
+summary. It never overwrites what other steps wrote, and each shard adds its
+own block. The block holds:
+
+- the totals and a link to the test cycle,
+- the failed tests, at most 50: title, test case key linked to its test
+  execution (or "not matched"), status,
+- how many tests matched no test case, and how many Draft test cases were
+  created (and how many wait for approval).
+
+Without `GITHUB_STEP_SUMMARY`, no file is written.
+
+**Quiet runs.** `summary: false` prints the one-line totals only: no cycle
+line, no details, no link, and no step summary. Warnings (TestNexa
+unreachable, a bad token, an attachment not uploaded) are still printed.
+
+The token is never printed or written, in any of these outputs.
 
 ## What is recorded
 
