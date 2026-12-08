@@ -4,11 +4,18 @@ All notable changes to `@testnexa/playwright-reporter`. The package follows
 [Semantic Versioning](https://semver.org): until 1.0.0, a minor version may
 change options or output; a patch version only fixes bugs.
 
-A release is a tag `reporter-v<version>` on `main`/`develop` whose version
-matches `package.json`: `.github/workflows/reporter-release.yml` tests the
-package and publishes it to npm with provenance.
+A release is a tag `v<version>` on `main` whose version matches
+`package.json`: `.github/workflows/reporter-release.yml` tests the package and
+publishes it to npm with provenance.
 
 ## 0.5.0
+
+First release on the public npm registry.
+
+- The package lives in its own public repository,
+  [PMNexa/testnexa-playwright-reporter](https://github.com/PMNexa/testnexa-playwright-reporter)
+  (moved out of TestNexa with its history). `repository`, `homepage` and
+  `bugs` point there. Release tags are now `v<version>`.
 
 - Run summary (TCO-25): the run ends with one line of totals and the test
   cycle's link, for example

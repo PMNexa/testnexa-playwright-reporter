@@ -1,0 +1,70 @@
+# Release @testnexa/playwright-reporter to the public npm registry.
+# - Pull requests and pushes to main: dry run on Node 18/20/22 - unit tests,
+#   tarball contents (`npm run pack:check`), `npm publish --dry-run`.
+# - Tag `v<version>` (equal to package.json's version): the same checks, then
+#   `npm publish --provenance --access public` with the NPM_TOKEN repository
+#   secret. Steps: README, "Releasing".
+name: reporter-release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reporter-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ["18", "20", "22"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Unit tests
+        run: npm test
+      - name: Package contents
+        run: npm run pack:check
+      - name: npm publish --dry-run
+        run: npm publish --dry-run --access public --ignore-scripts
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm provenance (Sigstore, GitHub OIDC)
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          registry-url: https://registry.npmjs.org
+      - name: Unit tests
+        run: npm test
+      - name: Package contents + tag matches package.json version
+        run: npm run pack:check
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+      - name: NPM_TOKEN is set
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            echo "::error::The NPM_TOKEN repository secret is not set (an npm token with write access to the @testnexa scope)."
+            exit 1
+          fi
+      - name: npm publish
+        run: npm publish --provenance --access public --ignore-scripts
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
