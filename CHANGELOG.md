@@ -6,7 +6,15 @@ change options or output; a patch version only fixes bugs.
 
 A release is a tag `v<version>` on `main` whose version matches
 `package.json`: `.github/workflows/reporter-release.yml` tests the package and
-publishes it to npm with provenance.
+publishes it to npm with provenance, through npm trusted publishing.
+
+## 0.5.1
+
+Release pipeline only, no change to the reporter.
+
+- Published from GitHub Actions through npm trusted publishing (OIDC): no npm
+  token, provenance attached automatically. 0.5.0 was published by hand and
+  has no provenance.
 
 ## 0.5.0
 

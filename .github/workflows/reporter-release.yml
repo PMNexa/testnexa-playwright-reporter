@@ -2,8 +2,8 @@
 # - Pull requests and pushes to main: dry run on Node 18/20/22 - unit tests,
 #   tarball contents (`npm run pack:check`), `npm publish --dry-run`.
 # - Tag `v<version>` (equal to package.json's version): the same checks, then
-#   `npm publish --provenance --access public` with the NPM_TOKEN repository
-#   secret. Steps: README, "Releasing".
+#   `npm publish --access public` through npm trusted publishing (GitHub OIDC,
+#   no npm token, provenance automatic). Steps: README, "Releasing".
 name: reporter-release
 
 on:
@@ -43,28 +43,26 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # npm provenance (Sigstore, GitHub OIDC)
+      id-token: write # npm trusted publishing (OIDC) + provenance
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: "22"
-          registry-url: https://registry.npmjs.org
+          # No registry-url: setup-node would write an .npmrc with a placeholder
+          # NODE_AUTH_TOKEN, and a token must not compete with OIDC.
+          node-version: "24"
+      # Trusted publishing needs npm >= 11.5.1 (npm 12 needs Node >= 24.15).
+      - name: npm 11 (trusted publishing)
+        run: npm install -g npm@11 && npm --version
       - name: Unit tests
         run: npm test
       - name: Package contents + tag matches package.json version
         run: npm run pack:check
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-      - name: NPM_TOKEN is set
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "$NPM_TOKEN" ]; then
-            echo "::error::The NPM_TOKEN repository secret is not set (an npm token with write access to the @testnexa scope)."
-            exit 1
-          fi
-      - name: npm publish
-        run: npm publish --provenance --access public --ignore-scripts
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # No NODE_AUTH_TOKEN / NPM_TOKEN on purpose: npm exchanges the job's
+      # GitHub OIDC token for a one-time publish token (Trusted Publisher on
+      # npmjs.com: PMNexa / testnexa-playwright-reporter / reporter-release.yml)
+      # and attaches provenance itself.
+      - name: npm publish (trusted publishing)
+        run: npm publish --access public --ignore-scripts
