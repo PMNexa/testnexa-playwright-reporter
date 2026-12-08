@@ -1,8 +1,25 @@
 {
   "name": "@testnexa/playwright-reporter",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Playwright reporter that sends test results to TestNexa as test executions in a test cycle.",
-  "license": "UNLICENSED",
+  "keywords": [
+    "playwright",
+    "reporter",
+    "testnexa",
+    "test-management",
+    "istqb"
+  ],
+  "license": "MIT",
+  "author": "TestNexa",
+  "homepage": "https://github.com/PMNexa/TestNexa/tree/main/packages/playwright-reporter#readme",
+  "bugs": {
+    "url": "https://github.com/PMNexa/TestNexa/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PMNexa/TestNexa.git",
+    "directory": "packages/playwright-reporter"
+  },
   "type": "module",
   "main": "./src/index.js",
   "types": "./src/index.d.ts",
@@ -10,24 +27,24 @@
     ".": {
       "types": "./src/index.d.ts",
       "default": "./src/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
-    "src",
-    "README.md"
+    "src"
   ],
+  "sideEffects": false,
   "engines": {
     "node": ">=18"
   },
   "peerDependencies": {
     "@playwright/test": ">=1.42"
   },
-  "scripts": {
-    "test": "node --test test/reporter.test.mjs"
+  "publishConfig": {
+    "access": "public"
   },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/PMNexa/TestNexa.git",
-    "directory": "packages/playwright-reporter"
+  "scripts": {
+    "test": "node --test test/reporter.test.mjs",
+    "pack:check": "node scripts/check-pack.mjs"
   }
 }

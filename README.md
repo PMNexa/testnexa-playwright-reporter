@@ -11,18 +11,29 @@ Node 18+ `fetch`. Needs `@playwright/test` 1.42 or newer.
 
 ## Install
 
-The package is not on the public npm registry yet. Install it from a tarball
-built from this repository:
-
 ```sh
-git clone https://github.com/PMNexa/TestNexa.git
-npm pack ./TestNexa/packages/playwright-reporter       # -> testnexa-playwright-reporter-0.2.0.tgz
-npm i -D ./testnexa-playwright-reporter-0.2.0.tgz
+npm i -D @testnexa/playwright-reporter
+# or: pnpm add -D @testnexa/playwright-reporter / yarn add -D @testnexa/playwright-reporter
 ```
 
+It is published on the public npm registry with
+[provenance](https://docs.npmjs.com/generating-provenance-statements): npm shows
+the GitHub Actions run and commit it was built from. Changes per version are in
+[CHANGELOG.md](./CHANGELOG.md).
+
 Inside a checkout of this repository you can also use a path:
-`npm i -D ../packages/playwright-reporter` (that is how `e2e/` uses it). After
-it is published: `npm i -D @testnexa/playwright-reporter`.
+`npm i -D ../packages/playwright-reporter` (that is how `e2e/` uses it).
+
+### Releasing (maintainers)
+
+1. Bump `version` in `package.json` and add a `## <version>` section to
+   `CHANGELOG.md`, in a PR. The PR runs `reporter-release / dry-run`: unit tests,
+   the package contents check (`npm run pack:check`) and `npm publish --dry-run`.
+2. After it is merged, tag the merge commit and push the tag:
+   `git tag reporter-v<version> && git push origin reporter-v<version>`.
+3. The tag runs `reporter-release / publish`: the tests again, the tag must equal
+   `reporter-v<package.json version>`, then
+   `npm publish --provenance --access public` with the `NPM_TOKEN` repository secret.
 
 ## Configure
 
