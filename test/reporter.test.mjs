@@ -245,6 +245,32 @@ describe("the reporter", () => {
     assert.doesNotMatch(printed, /secret-token-value/);
   });
 
+  it("says why a test's id did not map it (unmapped_ids)", async () => {
+    const reason = "TC-2 was made by automated test discovery for another automated test (b.spec.ts.other), so this test is not mapped by that key.";
+    mockFetch((url) => {
+      if (url.endsWith("/cycles/find-or-create")) return { status: 201, body: { id: "c1", name: "CI 7", created: true } };
+      return {
+        body: {
+          created: [],
+          updated: ["TC-1"],
+          counts: { passed: 1 },
+          unmatched: [],
+          unmapped_ids: [{ id: "TC-2", classname: "a.spec.ts", name: "Cart › adds", reason, ref: "0" }],
+          executions: [],
+        },
+      };
+    });
+    await run(reporter({ cycleName: "CI 7" }), [fakeTest({ tags: ["@TC-2"] })]);
+    const printed = lines.join("\n");
+    assert.ok(printed.includes(`[testnexa] Id TC-2 of a.spec.ts › Cart › adds not used: ${reason}`), printed);
+  });
+
+  it("an older TestNexa without unmapped_ids prints no such line", async () => {
+    mockFetch(() => ({ body: { created: [], updated: [], counts: {}, unmatched: [], executions: [] } }));
+    await run(reporter({ cycle: "c1" }), [fakeTest({ tags: ["@TC-2"] })]);
+    assert.doesNotMatch(lines.join("\n"), /not used:/);
+  });
+
   it("uses a given cycle and chunks large runs", async () => {
     mockFetch(() => ({ body: { created: [], updated: [], counts: {}, unmatched: [], executions: [] } }));
     const tests = Array.from({ length: 5 }, (_, index) => fakeTest({ title: `t${index}` }));
@@ -481,6 +507,11 @@ describe("the reporter", () => {
       const again = await readFile(summaryFile, "utf8");
       assert.ok(again.startsWith(text));
       assert.equal(again.match(/### TestNexa/g).length, 2);
+    });
+
+    it("counts the test ids that did not map", () => {
+      const text = stepSummary({ url: "https://tn.example", cycle: { id: "c1" }, total: 1, counts: { passed: 1, failed: 0, skipped: 0 }, failures: [], unmatched: 0, unmappedIds: 2, drafts: 0, waiting: 0 });
+      assert.match(text, /- 2 test ids \(`@TC-<n>`, `@testnexa:<id>`\) did not map: see the run's log\./);
     });
 
     it("lists at most 50 failed tests", () => {

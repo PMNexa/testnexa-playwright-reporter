@@ -254,7 +254,7 @@ const cell = (text) =>
 /** The GitHub Actions step summary (Markdown): totals, cycle link, failed
  * tests (at most 50: title, test case key, link to its test execution),
  * unmatched tests and Draft test cases. */
-export function stepSummary({ url, cycle, total, counts, failures, unmatched, drafts, waiting }) {
+export function stepSummary({ url, cycle, total, counts, failures, unmatched, unmappedIds = 0, drafts, waiting }) {
   const name = cycle.name ? `"${cell(cycle.name)}"` : cell(cycle.id);
   const lines = [
     `### TestNexa: test cycle ${name}`,
@@ -276,8 +276,9 @@ export function stepSummary({ url, cycle, total, counts, failures, unmatched, dr
     lines.push("");
   }
   if (unmatched) lines.push(`- ${unmatched} tests matched no test case.`);
+  if (unmappedIds) lines.push(`- ${unmappedIds} test ids (\`@TC-<n>\`, \`@testnexa:<id>\`) did not map: see the run's log.`);
   if (drafts) lines.push(`- ${drafts} new tests linked as Draft test cases${waiting ? ` (${waiting} waiting for approval)` : ""}.`);
-  if (unmatched || drafts) lines.push("");
+  if (unmatched || unmappedIds || drafts) lines.push("");
   return `${lines.join("\n")}\n`;
 }
 
@@ -411,6 +412,7 @@ export default class TestNexaReporter {
       created: 0,
       updated: 0,
       unmatched: [],
+      unmappedIds: [],
       refused: [],
       counts: {},
       discovered: { createdCases: [], recorded: 0, pendingApproval: [], reasons: new Set() },
@@ -425,6 +427,7 @@ export default class TestNexaReporter {
       totals.created += result.created?.length ?? 0;
       totals.updated += result.updated?.length ?? 0;
       totals.unmatched.push(...(result.unmatched ?? []));
+      totals.unmappedIds.push(...(result.unmapped_ids ?? []));
       totals.refused.push(...(result.refused ?? []));
       for (const [status, count] of Object.entries(result.counts ?? {})) {
         totals.counts[status] = (totals.counts[status] ?? 0) + count;
@@ -465,6 +468,11 @@ export default class TestNexaReporter {
           `${totals.updated} updated${counts ? ` (${counts})` : ""}${attached ? `, ${attached} attachments` : ""}.`,
       );
       for (const row of totals.refused) this.log(`${PREFIX} Refused ${row.key}: ${row.reason}`);
+      // Why a test's explicit id (`@TC-<n>`, `@testnexa:<id>`, annotation) did not map it (TestNexa ≥ TCO-32).
+      for (const row of totals.unmappedIds) {
+        const title = [row.classname, row.name].filter(Boolean).join(" › ");
+        this.log(`${PREFIX} Id ${row.id} of ${title} not used: ${row.reason}`);
+      }
       if (found.createdCases.length) {
         // "Waiting" only when TestNexa held their results back (the project runs approved test cases only).
         const held = found.createdCases.every((row) => pending.has(row.key));
@@ -513,6 +521,7 @@ export default class TestNexaReporter {
         counts: tallied,
         failures,
         unmatched: totals.unmatched.length,
+        unmappedIds: totals.unmappedIds.length,
         drafts: found.createdCases.length,
         waiting: pending.size,
       });

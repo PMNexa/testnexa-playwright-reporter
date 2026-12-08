@@ -87,6 +87,8 @@ export function stepSummary(input: {
   counts: { passed: number; failed: number; skipped: number };
   failures: { title: string; status: string; key: string; execution: string }[];
   unmatched: number;
+  /** Tests whose explicit id did not map them (TestNexa's `unmapped_ids`). */
+  unmappedIds?: number;
   drafts: number;
   waiting: number;
 }): string;

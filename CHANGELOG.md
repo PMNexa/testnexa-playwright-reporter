@@ -8,6 +8,14 @@ A release is a tag `v<version>` on `main` whose version matches
 `package.json`: `.github/workflows/reporter-release.yml` tests the package and
 publishes it to npm with provenance, through npm trusted publishing.
 
+## 0.6.1
+
+- Prints why a test's explicit id (`@TC-<n>`, `@testnexa:<id>`, a `testnexa`
+  annotation) did not map it - TestNexa's `unmapped_ids`: an id that matches no
+  test case, or a key of a Draft test case that automated test discovery made
+  for another test (TestNexa no longer maps a test there, TCO-32). The GitHub
+  Actions step summary counts them. An older TestNexa sends none: no change.
+
 ## 0.6.0
 
 - `npx @testnexa/playwright-reporter init` (bin `testnexa-playwright`): connects
