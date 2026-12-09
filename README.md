@@ -313,6 +313,79 @@ With `cycleName: \`CI ${process.env.GITHUB_RUN_ID}\`` and
 `build: process.env.GITHUB_SHA` in the config, the three shards write into one
 test cycle per workflow run.
 
+## Runner: run tests from TestNexa's Run button
+
+`npx @testnexa/playwright-reporter runner` turns your machine into a
+**runner**: you click **Run** on an automated test case or a test suite in
+TestNexa, the runner executes those tests locally with Playwright and the
+results land in a test cycle. It only makes outbound HTTPS calls (no open
+port) and needs **Playwright 1.50 or newer** (`--test-list`) and Node 18+.
+
+1. Next to `playwright.config`, create `testnexa-runner.json`:
+
+   ```json
+   {
+     "url": "https://testnexa.example",
+     "project": "SHOP",
+     "name": "linh-laptop",
+     "cwd": ".",
+     "testDir": "tests",
+     "defaultBaseURL": "http://localhost:3000",
+     "allowedBaseURLs": ["http://localhost:3000", "https://staging.example.com"]
+   }
+   ```
+
+   | Key | Meaning |
+   |---|---|
+   | `url`, `project` | TestNexa and the test project key. |
+   | `name` | The runner's name in TestNexa (default: the host name). |
+   | `cwd` | Where Playwright runs (relative to this file). |
+   | `testDir` | Only tests whose file resolves inside it (symlinks followed) ever run. |
+   | `playwrightConfig` | Optional: the config file, when it is not the default one in `cwd`. |
+   | `defaultBaseURL` / `allowedBaseURLs` | The target of a run: TestNexa may pick one of these per run; anything else is refused. An empty list allows the default only. |
+   | `timeoutMinutes` | Optional cap (1-120) on the run timeout TestNexa sends (default 30, max 120). |
+
+   The run's target is passed as `TESTNEXA_BASE_URL`; make the config use it:
+   `use: { baseURL: process.env.TESTNEXA_BASE_URL ?? 'http://localhost:3000' }`
+   (`runner check` warns when it does not).
+2. `npx @testnexa/playwright-reporter runner login` - opens TestNexa; check the
+   code, pick the test project and approve (Tester and above). The runner
+   token (`tnxr_...`) is saved in `~/.config/testnexa/` (mode 0600,
+   `TESTNEXA_RUNNER_HOME` to change the folder) and never printed.
+3. `npx @testnexa/playwright-reporter runner check` - Playwright version, the
+   tests the runner sees, the base URLs.
+4. `npx @testnexa/playwright-reporter runner start` - waits for runs (asks every
+   5 s) and runs them one at a time. Ctrl+C stops it (a running run ends
+   `cancelled`, reason `runner_stopped`). One daemon per runner token.
+
+What a run does, and why it is safe:
+
+- **TestNexa never sends a command.** A run request carries refs (the test's
+  `classname.name`, or its explicit id) - never a command, path or option.
+  The runner lists its own tests (`playwright test --list`) and accepts a ref
+  only when a local test has it and that test's file is inside `testDir`;
+  anything else is **rejected** with a reason (`unknown_ref`,
+  `outside_test_dir`, `title_not_listable`) and shown on the run in TestNexa.
+- The command is fixed: `node <your @playwright/test>/cli.js test
+  --test-list <file> --reporter=line,<this reporter>`, spawned **without a
+  shell**, in `cwd`. The `--test-list` file holds the runner's own
+  `file › describe › title` lines. A ref like `; rm -rf ~` is just an unknown
+  ref.
+- Results go through this reporter to the run's test cycle (`TESTNEXA_CYCLE_ID`,
+  `discover: record`, run id `runner:<run id>`), like a CI run. If TestNexa is
+  down when Playwright ends, the runner keeps the payload and re-posts it.
+- Live progress: each test's status and the output (TestNexa tokens and
+  environment values named like `*TOKEN*` / `*SECRET*` / `*PASSWORD*`
+  masked) at most every 2 s.
+- **Cancel** in TestNexa or the run's **timeout** stops Playwright: SIGTERM to
+  the runner's own child process group, SIGKILL 10 s later - nothing else is
+  ever killed.
+- TestNexa down: the runner retries with backoff (1 s ... 60 s) and a running
+  Playwright keeps going. If the daemon itself dies mid-run, the next start
+  reports that run as `error` (`runner_restarted`).
+- Revoked in TestNexa: the next call fails with 401, the runner stops its child
+  and exits (code 3); log in again to register a new runner.
+
 ## API (what the reporter calls)
 
 All requests send `Authorization: Bearer <project API token>`.
@@ -327,6 +400,12 @@ All requests send `Authorization: Bearer <project API token>`.
   `discovered`: `{mode, reason, created_cases, recorded, pending_approval}`. It is the same endpoint as the JUnit
   XML import.
 - `POST /api/v1/cycles/<id>/results/attachments`. Multipart `test_execution`, `file`, `name`.
+
+The runner (runner token `tnxr_...`): `POST runner/hello`, `runner/heartbeat
+{running}`, `runner/claim` (200 `{run}` or 204), `runner/runs/<id>/start
+{accepted, rejected}`, `runner/runs/<id>/progress {tests, log}`,
+`runner/runs/<id>/finish {status, exit_code, reason}`; device-code login with
+`cli-login/start {purpose: "runner", client_name, host_label}`.
 
 ## Development
 

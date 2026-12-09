@@ -245,6 +245,58 @@ describe("the reporter", () => {
     assert.doesNotMatch(printed, /secret-token-value/);
   });
 
+  it("runner mode (TCO-54): cycle, discover, output and progress files from the environment", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tnx-runner-mode-"));
+    const saved = { ...process.env };
+    Object.assign(process.env, {
+      TESTNEXA_CYCLE_ID: "cyc-9",
+      TESTNEXA_DISCOVER: "record",
+      TESTNEXA_OUTPUT_FILE: join(dir, "out.json"),
+      TESTNEXA_PROGRESS_FILE: join(dir, "progress.jsonl"),
+    });
+    try {
+      let outputWhilePosting;
+      mockFetch(async () => {
+        outputWhilePosting = JSON.parse(await readFile(join(dir, "out.json"), "utf8"));
+        return { body: { created: [], updated: [] } };
+      });
+      const instance = reporter({ runId: "runner:r1" });
+      const test = fakeTest({ annotations: [{ type: "testnexa", description: "TC-5" }] });
+      instance.onBegin({}, { allTests: () => [test] });
+      instance.onTestBegin(test);
+      instance.onTestEnd(test);
+      await instance.onEnd({ status: "passed" });
+      // No find-or-create: the run's cycle.
+      assert.deepEqual(calls.map((call) => call.url), ["https://tn.example/api/v1/cycles/cyc-9/results"]);
+      assert.equal(JSON.parse(calls[0].init.body).discover, "record");
+      // The payload is kept before posting (posted: false), then marked posted.
+      assert.equal(outputWhilePosting.posted, false);
+      assert.equal(outputWhilePosting.cycle, "cyc-9");
+      const output = JSON.parse(await readFile(join(dir, "out.json"), "utf8"));
+      assert.equal(output.posted, true);
+      assert.equal(output.run, "runner:r1");
+      assert.equal(output.tests[0].name, "Cart › adds an item");
+      const progress = (await readFile(join(dir, "progress.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+      assert.deepEqual(progress, [
+        { ref: "cart.spec.ts.Cart › adds an item", id: "TC-5", status: "running" },
+        { ref: "cart.spec.ts.Cart › adds an item", id: "TC-5", status: "passed" },
+      ]);
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    }
+  });
+
+  it("keeps the payload unposted when TestNexa is down (the runner re-posts it)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tnx-runner-down-"));
+    mockFetch(() => new TypeError("fetch failed"));
+    const instance = reporter({ cycleId: "cyc-1", outputFile: join(dir, "out.json") });
+    await run(instance, [fakeTest()]);
+    const output = JSON.parse(await readFile(join(dir, "out.json"), "utf8"));
+    assert.equal(output.posted, false);
+    assert.equal(output.tests.length, 1);
+    assert.deepEqual(calls.map((call) => call.url), ["https://tn.example/api/v1/cycles/cyc-1/results"]);
+  });
+
   it("says why a test's id did not map it (unmapped_ids)", async () => {
     const reason = "TC-2 was made by automated test discovery for another automated test (b.spec.ts.other), so this test is not mapped by that key.";
     mockFetch((url) => {

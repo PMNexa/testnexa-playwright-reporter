@@ -22,7 +22,7 @@ const files = JSON.parse(out)[0].files.map((f) => f.path).sort();
 
 const allowed = (path) => path.startsWith("src/") || ["README.md", "LICENSE", "package.json"].includes(path);
 for (const path of files) if (!allowed(path)) errors.push(`unexpected file in the package: ${path}`);
-for (const required of ["LICENSE", "README.md", "package.json", "src/index.js", "src/index.d.ts", "src/cli.js", "src/init.js"]) {
+for (const required of ["LICENSE", "README.md", "package.json", "src/index.js", "src/index.d.ts", "src/cli.js", "src/init.js", "src/runner/cli.js", "src/runner/client.js", "src/runner/command.js", "src/runner/config.js", "src/runner/daemon.js"]) {
   if (!files.includes(required)) errors.push(`missing from the package: ${required}`);
 }
 
