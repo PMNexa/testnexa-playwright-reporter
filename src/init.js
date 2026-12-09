@@ -39,7 +39,10 @@ Options:
   --no-open          Don't open the browser, only print the link
   --skip-install     Don't install ${PACKAGE}
   --cwd <dir>        Project directory (default: the current one)
-  --help, -h         This help`;
+  --help, -h         This help
+
+Runner (run tests from TestNexa's Run button on this machine):
+  npx ${PACKAGE} runner --help`;
 
 export function parseArgs(argv) {
   const options = { command: "", yes: false, open: true, install: true, help: false };
@@ -304,10 +307,13 @@ async function postJson(fetchImpl, url, body) {
   return { status: response.status, data };
 }
 
-/** Runs the device-code login; resolves `{ token, project: {id, key, name}, tokenName }`. */
-export async function deviceLogin({ url, clientName = os.hostname(), fetchImpl = fetch, sleep = sleepFor, openBrowser = () => {}, log = console.log, now = Date.now }) {
+/** Runs the device-code login; resolves `{ token, project: {id, key, name}, tokenName, runner }`.
+ * `purpose: "runner"` (TCO-54) registers a runner named `clientName` instead: a Tester or above
+ * approves, and `runner` is `{id, name}`. `again`: the command to name when the code expired. */
+export async function deviceLogin({ url, clientName = os.hostname(), purpose = "", hostLabel = "", again = "init", fetchImpl = fetch, sleep = sleepFor, openBrowser = () => {}, log = console.log, now = Date.now }) {
   const api = `${url}/api/v1/cli-login`;
-  const started = await postJson(fetchImpl, `${api}/start`, { client_name: clientName });
+  const body = purpose ? { client_name: clientName, purpose, host_label: hostLabel } : { client_name: clientName };
+  const started = await postJson(fetchImpl, `${api}/start`, body);
   if (started.status === 404) throw new InitError(`${url} has no CLI login - is it a TestNexa server, and up to date?`);
   if (started.status !== 201 || !started.data.device_code) {
     throw new InitError(`TestNexa answered ${started.status} when starting the login: ${started.data.message ?? ""}`.trim());
@@ -318,7 +324,7 @@ export async function deviceLogin({ url, clientName = os.hostname(), fetchImpl =
   const deadline = now() + Number(started.data.expires_in || 600) * 1000;
   log(`${PREFIX} Open ${link}`);
   log(`${PREFIX} and check the code: ${userCode}`);
-  log(`${PREFIX} Then pick the test project and approve. Waiting… (Ctrl+C to stop)`);
+  log(`${PREFIX} Then pick the test project and approve${purpose === "runner" ? " the runner" : ""}. Waiting… (Ctrl+C to stop)`);
   try {
     await openBrowser(link);
   } catch {
@@ -328,7 +334,7 @@ export async function deviceLogin({ url, clientName = os.hostname(), fetchImpl =
     await sleep(interval);
     const polled = await postJson(fetchImpl, `${api}/token`, { device_code: deviceCode });
     if (polled.status === 200 && polled.data.token) {
-      return { token: polled.data.token, project: polled.data.project, tokenName: polled.data.token_name };
+      return { token: polled.data.token, project: polled.data.project, tokenName: polled.data.token_name, runner: polled.data.runner };
     }
     const error = polled.data.error;
     if (error === "authorization_pending") continue;
@@ -337,10 +343,10 @@ export async function deviceLogin({ url, clientName = os.hostname(), fetchImpl =
       continue;
     }
     if (error === "access_denied") throw new InitError("Denied in the browser - nothing was changed.");
-    if (error === "expired_token") throw new InitError("The code expired (10 minutes) or was already used. Run init again.");
+    if (error === "expired_token") throw new InitError(`The code expired (10 minutes) or was already used. Run ${again} again.`);
     throw new InitError(`TestNexa answered ${polled.status}: ${polled.data.error_description ?? polled.data.message ?? "unexpected answer"}`);
   }
-  throw new InitError("The code expired (10 minutes). Run init again.");
+  throw new InitError(`The code expired (10 minutes). Run ${again} again.`);
 }
 
 /** Opens `url` in the default browser (best effort). */

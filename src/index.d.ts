@@ -11,6 +11,14 @@ export interface TestNexaReporterOptions {
   project?: string;
   /** An existing test cycle id. Omit and set `cycleName` to find or create one. */
   cycle?: string;
+  /** Same as `cycle`. Default: `TESTNEXA_CYCLE_ID` from the environment (set by the runner daemon). */
+  cycleId?: string;
+  /** Keep the JSON payload in this file before posting it (`posted` turns true once it all went out), so a
+   * run's results can be re-posted later. Default: `TESTNEXA_OUTPUT_FILE`. Used by the runner daemon. */
+  outputFile?: string;
+  /** Append one JSON line `{ref, id, status}` per test status change to this file. Default:
+   * `TESTNEXA_PROGRESS_FILE`. Used by the runner daemon for live progress. */
+  progressFile?: string;
   /** Test cycle name to find or create (with `build`): every shard lands in one cycle. */
   cycleName?: string;
   /** Build / version of the test object. */
@@ -27,6 +35,7 @@ export interface TestNexaReporterOptions {
    * when the project runs approved test cases only); `record` only records the candidate; `off` drops it.
    * Creating test cases needs a token allowed to (`can_create_test_cases`), else TestNexa falls back to `record`. */
   discover?: "create-draft" | "record" | "off";
+  // Default: `TESTNEXA_DISCOVER` from the environment, else `create-draft`.
   /** Print the run summary - created / used cycle, details, the cycle's link - and, on GitHub Actions
    * (`GITHUB_STEP_SUMMARY` set), append a Markdown summary to the job's step summary (default true).
    * `false`: print the one-line totals only and write no step summary. */

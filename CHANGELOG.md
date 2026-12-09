@@ -8,6 +8,27 @@ A release is a tag `v<version>` on `main` whose version matches
 `package.json`: `.github/workflows/reporter-release.yml` tests the package and
 publishes it to npm with provenance, through npm trusted publishing.
 
+## 0.7.0
+
+- `npx @testnexa/playwright-reporter runner login|start|check` (TestNexa
+  TCO-54): a runner daemon that runs tests when someone clicks Run in TestNexa.
+  Device-code login registers the runner (token saved 0600, never printed);
+  `start` sends `hello`, asks for work every 5 s, runs one job at a time.
+  TestNexa sends refs, never a command: each ref is checked against the
+  project's own `playwright test --list` (and the file must resolve inside
+  `testDir`); unknown or unsafe refs are rejected and reported. Playwright runs
+  from a fixed template without a shell (`--test-list`, needs Playwright
+  1.50+; older versions are refused at start), the target base URL is checked
+  against the local allowlist and passed as `TESTNEXA_BASE_URL`. Progress and
+  a masked log tail every 2 s, cancel and timeout stop only the runner's own
+  child process group, TestNexa downtime is retried with backoff without
+  stopping the run, and the results are re-posted when the reporter could not
+  send them. Config: `testnexa-runner.json`.
+- Reporter: `cycleId` (alias of `cycle`), `outputFile` (keeps the payload,
+  `posted` flag) and `progressFile` (one JSON line per test status) options;
+  `TESTNEXA_CYCLE_ID`, `TESTNEXA_DISCOVER`, `TESTNEXA_OUTPUT_FILE` and
+  `TESTNEXA_PROGRESS_FILE` set them from the environment.
+
 ## 0.6.1
 
 - Prints why a test's explicit id (`@TC-<n>`, `@testnexa:<id>`, a `testnexa`

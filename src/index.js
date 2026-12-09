@@ -2,8 +2,8 @@
 // TestNexa (TCO-17): one batched JSON post (chunked for large runs) to
 // `POST /api/v1/cycles/<id>/results` in `onEnd`, then failure attachments.
 // No runtime dependencies: Node 18+ `fetch`, `FormData`, `Blob`.
-import { readFileSync } from "node:fs";
-import { appendFile, readFile, stat } from "node:fs/promises";
+import { appendFileSync, readFileSync } from "node:fs";
+import { appendFile, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 export const FORMAT = "testnexa-playwright/2";
@@ -14,6 +14,7 @@ const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 /** Failed tests listed in the GitHub Actions step summary at most. */
 export const MAX_SUMMARY_FAILURES = 50;
 const FAILED = new Set(["failed", "timedOut", "interrupted"]);
+const PROGRESS_STATUS = { timedOut: "timed_out" };
 // A tag that is a test case key (`@TC-123`), or any automation id after `@testnexa:`.
 const KEY_TAG = /^@([A-Za-z][A-Za-z0-9_]*-\d+)$/;
 const ID_TAG = /^@testnexa:(.+)$/i;
@@ -290,14 +291,19 @@ export default class TestNexaReporter {
       attachments: "on-failure",
       failOnError: false,
       chunkSize: 500,
-      discover: "create-draft",
       summary: true,
       timeout: 30_000,
       ...options,
     };
+    const env = process.env;
     Object.assign(this.options, credentialsOf(this.options));
     this.options.runId = runIdOf(this.options.runId);
-    if (this.options.discover == null || this.options.discover === "") this.options.discover = "create-draft";
+    // The runner daemon (TCO-54) passes these through the environment: the run's test
+    // cycle, `record`, where to keep the payload and where to write per-test progress.
+    this.options.cycle = this.options.cycle || this.options.cycleId || env.TESTNEXA_CYCLE_ID || undefined;
+    if (this.options.discover == null || this.options.discover === "") this.options.discover = env.TESTNEXA_DISCOVER || "create-draft";
+    this.options.outputFile = this.options.outputFile || env.TESTNEXA_OUTPUT_FILE || "";
+    this.options.progressFile = this.options.progressFile || env.TESTNEXA_PROGRESS_FILE || "";
     // A bad option is reported like any other setup error: in onEnd, never a crash.
     this.optionError = DISCOVER_MODES.includes(this.options.discover)
       ? ""
@@ -316,8 +322,27 @@ export default class TestNexaReporter {
     this.suite = suite;
   }
 
+  onTestBegin(test) {
+    this.progress(test, "running");
+  }
+
   onTestEnd(test) {
     if (!this.tests.includes(test)) this.tests.push(test);
+    const status = statusOf(test);
+    const flaky = status === "passed" && (test.results ?? []).some((row) => row.status !== "passed" && row.status !== "skipped");
+    this.progress(test, flaky ? "flaky" : PROGRESS_STATUS[status] ?? status);
+  }
+
+  /** One JSON line per test status change in `progressFile` (the runner daemon reads it). */
+  progress(test, status) {
+    if (!this.options.progressFile) return;
+    const { classname, name } = titleOf(test);
+    const line = { ref: classname ? `${classname}.${name}` : name, id: automationId(test), status };
+    try {
+      appendFileSync(this.options.progressFile, `${JSON.stringify(line)}\n`);
+    } catch {
+      // progress is best effort: the results still go out in onEnd
+    }
   }
 
   /** The token never appears in what is printed. */
@@ -408,6 +433,10 @@ export default class TestNexaReporter {
     const tests = this.suite?.allTests?.() ?? this.tests;
     const entries = tests.map((test, index) => toEntry(test, index));
     const cycle = await this.cycleId();
+    // `outputFile` (TCO-54): the payload is kept before it is posted, so the runner
+    // daemon can re-post it when TestNexa was down; `posted` turns true once all went out.
+    const payload = { format: FORMAT, cycle: String(cycle), run: this.options.runId, discover: this.options.discover, tests: entries, posted: false };
+    if (this.options.outputFile) await writeFile(this.options.outputFile, JSON.stringify(payload), { mode: 0o600 });
     const totals = {
       created: 0,
       updated: 0,
@@ -443,6 +472,7 @@ export default class TestNexaReporter {
         if (found.reason) totals.discovered.reasons.add(found.reason);
       }
     }
+    if (this.options.outputFile) await writeFile(this.options.outputFile, JSON.stringify({ ...payload, posted: true }), { mode: 0o600 });
     let attached = 0;
     for (const [index, test] of tests.entries()) {
       const executionId = landed.get(String(index))?.id;
